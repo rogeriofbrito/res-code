@@ -1,0 +1,24 @@
+{{- if not (has .Values.litmus.authMode (list "static_token" "password")) }}
+{{- fail "litmus.authMode must be static_token or password" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "res-code.resourceName" (dict "root" . "suffix" "conciliator-config") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "res-code.labels" . | nindent 4 }}
+    app.kubernetes.io/component: conciliator
+data:
+  DB_MAX_CONNS: {{ .Values.config.dbMaxConns | quote }}
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  SHUTDOWN_GRACE: {{ .Values.config.shutdownGrace | quote }}
+  POLL_INTERVAL: {{ .Values.config.pollInterval | quote }}
+  RECONCILE_TIMEOUT: {{ .Values.config.reconcileTimeout | quote }}
+  LITMUS_TIMEOUT: {{ .Values.config.litmusTimeout | quote }}
+  LITMUS_ALLOWED_EXPERIMENTS: {{ .Values.config.litmusAllowedExperiments | quote }}
+  LITMUS_ENDPOINT: {{ required "litmus.endpoint is required" .Values.litmus.endpoint | quote }}
+  LITMUS_AUTH_MODE: {{ .Values.litmus.authMode | quote }}
+  LITMUS_PROJECT_ID: {{ required "litmus.projectID is required" .Values.litmus.projectID | quote }}
+  LITMUS_INFRA_ID: {{ required "litmus.infraID is required" .Values.litmus.infraID | quote }}
+  LITMUS_CHAOS_SERVICE_ACCOUNT: {{ .Values.litmus.chaosServiceAccount | quote }}

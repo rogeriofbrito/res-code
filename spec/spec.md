@@ -17,8 +17,7 @@ The product is distributed as **one Go binary** with two run modes:
 | Server | `res-code server` | Exposes `POST /experiments`, persists requests as `PENDING` |
 | Conciliator | `res-code conciliator` | Polls the database, claims one row at a time, calls Litmus |
 
-An additional operational subcommand `res-code migrate up` applies schema migrations.
-It is tooling, not a third application.
+Schema migrations are managed by Liquibase (see §5.4); they are not part of the binary.
 
 ## 2. Goals and non-goals
 
@@ -63,13 +62,13 @@ flowchart LR
 ### 3.2 Repository layout
 
 ```
-cmd/res-code/            main + subcommands (server, conciliator, migrate)
+cmd/res-code/            main + subcommands (server, conciliator)
 internal/api/            HTTP handler, request model, validation
-internal/store/          PostgreSQL access, claim query, migrations
+internal/store/          PostgreSQL access and claim query
 internal/reconcile/      polling loop, state transitions, error classification
 internal/litmus/         YAML renderer, GraphQL client, response parsing
 internal/config/         configuration loading and validation
-migrations/              embedded SQL migrations
+migrations/              Liquibase changelog and SQL
 spec/                    this specification
 ```
 
@@ -277,10 +276,16 @@ COMMIT;
 
 ### 5.4 Migrations
 
-- SQL migrations are embedded in the binary and applied by `res-code migrate up`.
-- Migrations run under a PostgreSQL advisory lock so concurrent runs are safe.
-- The conciliator and server refuse to start when the schema version does not match
-  the binary's expected version.
+- Schema migrations are owned by Liquibase; the changelog lives in `migrations/` at the
+  repository root.
+- The migration image (`Dockerfile.migrations`) runs Liquibase `update`. Docker Compose
+  runs it after PostgreSQL becomes healthy, and the Helm chart runs it as a Kubernetes
+  `Job`. The Deployments use a `wait-for-schema` init container so they start only after
+  the changelog has been applied.
+- Liquibase's `DATABASECHANGELOGLOCK` serializes concurrent runners.
+- The initial changeset adopts a database created by the previous Go migrator: when the
+  `experiments` table already exists, Liquibase records the changeset as `MARK_RAN`.
+- The Go binary does not run migrations and does not check the schema at startup.
 
 ## 6. Conciliator application
 
@@ -492,7 +497,7 @@ with the repository's `docker-compose.yml`. Litmus access information is kept in
 - `LITMUS_AUTH_MODE=static_token`
 - `LITMUS_ACCESS_TOKEN=<local Litmus bearer token>`
 
-Every locally started `res-code` process (`server`, `conciliator`, `migrate`) **must**
+Every locally started `res-code` process (`server`, `conciliator`) **must**
 run with this file as its environment:
 
 ```bash
@@ -501,6 +506,9 @@ set -a
 set +a
 go run ./cmd/res-code server
 ```
+
+`docker compose up -d --build` also runs the Liquibase migration container after
+PostgreSQL becomes healthy; wait for it to exit before starting a process.
 
 `.env.local` also contains the local PostgreSQL DSN matching `docker-compose.yml`:
 
@@ -548,12 +556,14 @@ Rules:
 
 ## 10. Deployment
 
-- Single container image, static Go binary, non-root, distroless/scratch base.
+- Two container images: the static Go application and the Liquibase migration image.
 - **Server:** Kubernetes `Deployment` (replicas ≥ 2), `Service`, TCP liveness/readiness
   probes (no HTTP health route by design).
 - **Conciliator:** Kubernetes `Deployment` (replicas ≥ 1, scale freely). No Service.
-- **Migrations:** `Job` running `res-code migrate up` before rollouts, or an init
-  container. Runners are serialized by the advisory lock.
+- **Migrations:** `Job` running the Liquibase migration image (`update`) against
+  PostgreSQL. The Deployments use a `wait-for-schema` init container so they start after
+  the changelog is applied. Liquibase serializes concurrent runners with
+  `DATABASECHANGELOGLOCK`.
 - Config via `ConfigMap`; secrets via `Secret`.
 - PostgreSQL is an external managed dependency; the schema is owned by this service.
 

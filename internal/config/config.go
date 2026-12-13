@@ -65,11 +65,6 @@ func LoadConciliator() (*Config, error) {
 	return c, c.validateLitmus()
 }
 
-// LoadDatabaseURL reads only the variable required by the migrate command.
-func LoadDatabaseURL() (string, error) {
-	return required("DATABASE_URL")
-}
-
 func loadCommon() (*Config, error) {
 	c := &Config{
 		LitmusAuthMode:            "static_token",

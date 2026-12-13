@@ -12,14 +12,21 @@ The full specification is in [spec/spec.md](spec/spec.md).
 go build ./cmd/res-code
 ```
 
-The binary exposes three commands: `server`, `conciliator`, and `migrate up`.
+The binary exposes two commands: `server` and `conciliator`.
 
 ## Local development
 
-Start PostgreSQL:
+Start PostgreSQL and run the Liquibase migrations:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
+```
+
+Compose starts PostgreSQL, waits for it to become healthy, and then runs the
+`liquibase` service. Check that migrations completed before starting the app:
+
+```bash
+docker compose logs -f liquibase
 ```
 
 Litmus access details live in `.env.local` at the repository root (never
@@ -38,7 +45,6 @@ in `.env.local`.
 ## Run
 
 ```bash
-go run ./cmd/res-code migrate up
 go run ./cmd/res-code server
 go run ./cmd/res-code conciliator
 ```
@@ -52,6 +58,41 @@ curl -i http://localhost:8080/experiments \
   --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 
+## Migrations
+
+Schema migrations are owned by [Liquibase](https://www.liquibase.org/):
+
+- `migrations/changelog.yaml` and `migrations/0001_init.sql` are the changelog.
+- `Dockerfile.migrations` builds the `res-code-migrations` image (Liquibase 4.31 with the
+  changelog baked in).
+- `docker compose up` runs it automatically after PostgreSQL is healthy.
+- The Helm chart runs the same image as a Kubernetes `Job`; the API and conciliator wait for
+  the schema before starting.
+
+The initial changeset adopts an existing database created by the previous Go migrator by
+recording itself as `MARK_RAN` when `experiments` already exists.
+
+Build the migration image with:
+
+```bash
+docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
+```
+
+## Kubernetes
+
+The Helm chart in [charts/res-code](charts/res-code) deploys the API, the conciliator, and a
+single-replica PostgreSQL in a separate namespace, and runs the Liquibase migration image as
+a `Job`. See the [chart README](charts/res-code/README.md) for required Litmus settings,
+image handling, and install/uninstall instructions.
+
+```bash
+helm install res-code charts/res-code --namespace res-code --create-namespace \
+  --set litmus.endpoint='<graphql-url>' \
+  --set litmus.projectID='<project-id>' \
+  --set litmus.infraID='<infra-id>' \
+  --set litmus.accessToken='<token>'
+```
+
 ## Test
 
 ```bash
@@ -60,7 +101,8 @@ go test -race ./...
 ```
 
 Store integration tests run when `TEST_DATABASE_URL` points at a disposable
-PostgreSQL database (the test setup drops the res-code tables):
+PostgreSQL database (the test setup drops the res-code tables and applies
+`migrations/0001_init.sql` directly):
 
 ```bash
 TEST_DATABASE_URL='postgres://res_code:res_code@localhost:5432/res_code_test?sslmode=disable' \

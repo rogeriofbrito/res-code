@@ -1,5 +1,5 @@
-// Package store contains all PostgreSQL access: schema migrations, the
-// experiments table, and the reconcile claim transaction.
+// Package store contains all PostgreSQL access: the experiments table and the
+// reconcile claim transaction.
 package store
 
 import (

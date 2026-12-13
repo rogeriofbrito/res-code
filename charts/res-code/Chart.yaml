@@ -1,0 +1,6 @@
+apiVersion: v2
+name: res-code
+description: Deploys the res-code API and conciliator with a local PostgreSQL
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

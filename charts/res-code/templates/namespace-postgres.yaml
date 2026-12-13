@@ -1,0 +1,10 @@
+{{- include "res-code.validate" . }}
+{{- if .Values.postgres.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "res-code.postgresNamespace" . }}
+  labels:
+    {{- include "res-code.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+{{- end }}

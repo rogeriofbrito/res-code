@@ -1,0 +1,20 @@
+res-code has been deployed.
+
+API:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "res-code.resourceName" (dict "root" . "suffix" "api") }} 8080:{{ .Values.api.port }}
+
+Submit an experiment:
+  curl -i http://localhost:8080/experiments \
+    -H 'Content-Type: application/json' \
+    -H 'Idempotency-Key: example-1' \
+    --data-binary @spec/examples/pod-delete/res-code-definition.json
+
+Conciliator logs:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "res-code.resourceName" (dict "root" . "suffix" "conciliator") }} -f
+
+PostgreSQL runs in namespace {{ include "res-code.postgresNamespace" . }}.
+
+Migrations run as the Job {{ include "res-code.migrateJobName" . }}
+with Liquibase; the API and conciliator wait for the schema before starting.
+
+WARNING: helm uninstall deletes that namespace and all PostgreSQL data.

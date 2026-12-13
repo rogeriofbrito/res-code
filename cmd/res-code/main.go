@@ -1,5 +1,4 @@
-// Command res-code runs the res-code server or conciliator, or applies
-// database migrations.
+// Command res-code runs the res-code server or conciliator.
 package main
 
 import (
@@ -36,11 +35,6 @@ func run() error {
 		return runServer()
 	case "conciliator":
 		return runConciliator()
-	case "migrate":
-		if len(os.Args) != 3 || os.Args[2] != "up" {
-			return usageError()
-		}
-		return runMigrate()
 	case "help", "-h", "--help":
 		printUsage()
 		return nil
@@ -65,9 +59,6 @@ func runServer() error {
 		return err
 	}
 	defer st.Close()
-	if err := st.CheckSchema(ctx); err != nil {
-		return err
-	}
 
 	mux := http.NewServeMux()
 	api.NewHandler(st, cfg.LitmusAllowedExperiments, logger).Register(mux)
@@ -121,9 +112,6 @@ func runConciliator() error {
 		return err
 	}
 	defer st.Close()
-	if err := st.CheckSchema(ctx); err != nil {
-		return err
-	}
 
 	renderer, err := litmus.NewRenderer(cfg.LitmusInfraID, "litmus", cfg.LitmusChaosServiceAccount)
 	if err != nil {
@@ -172,24 +160,6 @@ func runConciliator() error {
 	}
 }
 
-func runMigrate() error {
-	dsn, err := config.LoadDatabaseURL()
-	if err != nil {
-		return err
-	}
-	logger := newLogger(slog.LevelInfo)
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	applied, err := store.MigrateUp(ctx, dsn)
-	if err != nil {
-		return err
-	}
-	logger.Info("migrate.up", "applied", applied, "schema_version", store.SchemaVersion())
-	return nil
-}
-
 func newLogger(level slog.Level) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 }
@@ -205,7 +175,6 @@ func printUsage() {
 commands:
   server        run the HTTP server (POST /experiments)
   conciliator   run the reconciliation loop
-  migrate up    apply database migrations
 
 configuration is read from the environment; for local development source
 .env.local first (see spec/spec.md §7.1).`)

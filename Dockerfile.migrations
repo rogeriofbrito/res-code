@@ -1,0 +1,6 @@
+FROM liquibase/liquibase:4.31
+
+WORKDIR /liquibase
+COPY migrations /liquibase/changelog
+
+ENV LIQUIBASE_COMMAND_CHANGELOG_FILE=changelog/changelog.yaml

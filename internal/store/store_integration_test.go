@@ -11,7 +11,8 @@ import (
 )
 
 // integrationStore connects to TEST_DATABASE_URL, which MUST point to a
-// disposable database: the helper drops the res-code tables before migrating.
+// disposable database: the helper drops the res-code tables before applying
+// the SQL schema.
 func integrationStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -37,15 +38,37 @@ func integrationStore(t *testing.T) (*Store, string) {
 		t.Fatalf("close: %v", err)
 	}
 
-	if _, err := MigrateUp(ctx, dsn); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	applySchema(t, dsn)
 	st, err := Open(ctx, dsn, 5)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
 	return st, dsn
+}
+
+// applySchema executes the same SQL that the Liquibase changeset runs, using
+// the simple protocol because the file contains multiple statements.
+func applySchema(t *testing.T, dsn string) {
+	t.Helper()
+	body, err := os.ReadFile("../../migrations/0001_init.sql")
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	ctx := context.Background()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, string(body)); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
 }
 
 func insertRow(t *testing.T, st *Store, id string, key *string) {
@@ -171,21 +194,5 @@ func TestIdempotency(t *testing.T) {
 	}
 	if _, err := st.Insert(ctx, "33333333-3333-4333-8333-333333333333", "test", []byte(`{"name":"three"}`), nil); err != nil {
 		t.Fatalf("second insert without key: %v", err)
-	}
-}
-
-func TestMigrateUpIsIdempotent(t *testing.T) {
-	st, dsn := integrationStore(t)
-	ctx := context.Background()
-
-	applied, err := MigrateUp(ctx, dsn)
-	if err != nil {
-		t.Fatalf("second migrate: %v", err)
-	}
-	if applied != 0 {
-		t.Errorf("applied = %d, want 0", applied)
-	}
-	if err := st.CheckSchema(ctx); err != nil {
-		t.Errorf("check schema: %v", err)
 	}
 }

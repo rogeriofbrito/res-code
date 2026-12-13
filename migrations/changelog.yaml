@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: 0001-init
+      author: res-code
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - tableExists:
+                tableName: experiments
+      changes:
+        - sqlFile:
+            path: 0001_init.sql
+            relativeToChangelogFile: true
