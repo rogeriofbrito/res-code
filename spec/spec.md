@@ -390,7 +390,9 @@ reproduce.
   - `request` — object containing:
     - `id` — the res-code experiment UUID; it is also used for the manifest's
       `workflow_id` label.
-    - `name`, `description`, `tags`.
+    - `name` — the derived resource name (§6.2); it must match the manifest's
+      `metadata.name`, which Litmus validates when saving.
+    - `description`, `tags`.
     - `infraID` — from `LITMUS_INFRA_ID`.
     - `manifest` — the full Litmus Argo `Workflow` manifest serialized as a JSON
       **string** (not YAML). The reference manifest is

@@ -1,0 +1,5 @@
+.git
+.env*
+spec/spec-draft.md
+docker-compose.yml
+README.md

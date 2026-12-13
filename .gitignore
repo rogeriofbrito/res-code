@@ -1,2 +1,4 @@
 .env*
 spec/spec-draft.md
+.vscode/
+__debug_bin*

@@ -1,0 +1,248 @@
+package reconcile
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/rogeriofbrito/res-code/internal/litmus"
+	"github.com/rogeriofbrito/res-code/internal/store"
+)
+
+type fakeTx struct {
+	status     string
+	committed  bool
+	rolledBack bool
+}
+
+func (f *fakeTx) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (f *fakeTx) Commit(_ context.Context) error {
+	f.committed = true
+	return nil
+}
+
+func (f *fakeTx) Rollback(_ context.Context) error {
+	f.rolledBack = true
+	return nil
+}
+
+type fakeStore struct {
+	row       *store.Claimed
+	tx        *fakeTx
+	claimErr  error
+	statusErr error
+}
+
+func (f *fakeStore) Claim(_ context.Context) (store.Tx, *store.Claimed, error) {
+	if f.claimErr != nil {
+		return nil, nil, f.claimErr
+	}
+	if f.row == nil {
+		return nil, nil, store.ErrNoClaimable
+	}
+	row := f.row
+	f.row = nil
+	f.tx = &fakeTx{}
+	return f.tx, row, nil
+}
+
+func (f *fakeStore) SetStatus(_ context.Context, tx store.Tx, _ string, status string) error {
+	if f.statusErr != nil {
+		return f.statusErr
+	}
+	tx.(*fakeTx).status = status
+	return nil
+}
+
+func exampleSpec(t *testing.T) []byte {
+	t.Helper()
+	body, err := os.ReadFile("../../spec/examples/pod-delete/res-code-definition.json")
+	if err != nil {
+		t.Fatalf("read example: %v", err)
+	}
+	return body
+}
+
+func newTestConciliator(t *testing.T, st Store, litmusURL string, logOutput io.Writer) *Conciliator {
+	t.Helper()
+	renderer, err := litmus.NewRenderer("infra-id", "litmus", "litmus-admin")
+	if err != nil {
+		t.Fatalf("new renderer: %v", err)
+	}
+	client := litmus.NewClient(litmus.ClientConfig{
+		Endpoint:    litmusURL,
+		AuthMode:    "static_token",
+		AccessToken: "token",
+		ProjectID:   "project",
+		InfraID:     "infra-id",
+		Timeout:     2 * time.Second,
+		Logger:      slog.New(slog.NewTextHandler(logOutput, nil)),
+	})
+	logger := slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return New(st, renderer, client, logger, 10*time.Millisecond, 5*time.Second)
+}
+
+func TestProcessOneSuccess(t *testing.T) {
+	var sent struct {
+		Variables struct {
+			Request struct {
+				Name     string `json:"name"`
+				Manifest string `json:"manifest"`
+			} `json:"request"`
+		} `json:"variables"`
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read Litmus request: %v", err)
+		}
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Errorf("decode Litmus request: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"data":{"saveChaosExperiment":true}}`)
+	}))
+	defer server.Close()
+
+	const experimentID = "11111111-1111-4111-8111-111111111111"
+	st := &fakeStore{row: &store.Claimed{ID: experimentID, Spec: exampleSpec(t)}}
+	conciliator := newTestConciliator(t, st, server.URL, io.Discard)
+
+	processed, err := conciliator.processOne()
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if !processed {
+		t.Fatal("expected the row to be processed")
+	}
+	if st.tx.status != store.StatusReconciled {
+		t.Errorf("status = %q", st.tx.status)
+	}
+	if !st.tx.committed || st.tx.rolledBack {
+		t.Errorf("committed = %v, rolledBack = %v", st.tx.committed, st.tx.rolledBack)
+	}
+
+	wantName := litmus.ResourceName("busybox-pod-delete", experimentID)
+	if sent.Variables.Request.Name != wantName {
+		t.Errorf("request.name = %q, want %q", sent.Variables.Request.Name, wantName)
+	}
+	var manifest struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(sent.Variables.Request.Manifest), &manifest); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	if manifest.Metadata.Name != wantName {
+		t.Errorf("manifest metadata.name = %q, want %q", manifest.Metadata.Name, wantName)
+	}
+}
+
+func TestProcessOneLitmusFailureIsCommittedAsFailed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "boom")
+	}))
+	defer server.Close()
+
+	var logs bytes.Buffer
+	st := &fakeStore{row: &store.Claimed{ID: "11111111-1111-4111-8111-111111111111", Spec: exampleSpec(t)}}
+	conciliator := newTestConciliator(t, st, server.URL, &logs)
+
+	processed, err := conciliator.processOne()
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if !processed {
+		t.Fatal("expected the row to be processed")
+	}
+	if st.tx.status != store.StatusFailed {
+		t.Errorf("status = %q, want FAILED", st.tx.status)
+	}
+	if !st.tx.committed {
+		t.Error("FAILED must be committed")
+	}
+	if !strings.Contains(logs.String(), "experiment.failed") {
+		t.Errorf("missing experiment.failed log: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Errorf("HTTP 5xx should be logged at warn: %s", logs.String())
+	}
+}
+
+func TestProcessOneInvalidStoredSpec(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"data":{}}`)
+	}))
+	defer server.Close()
+
+	st := &fakeStore{row: &store.Claimed{ID: "11111111-1111-4111-8111-111111111111", Spec: []byte(`{not-json`)}}
+	conciliator := newTestConciliator(t, st, server.URL, io.Discard)
+
+	processed, err := conciliator.processOne()
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if !processed || st.tx.status != store.StatusFailed || !st.tx.committed {
+		t.Errorf("processed=%v status=%q committed=%v", processed, st.tx.status, st.tx.committed)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("Litmus should not be called for an invalid spec, calls = %d", calls.Load())
+	}
+}
+
+func TestProcessOneStatusUpdateFailureRollsBack(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{}}`)
+	}))
+	defer server.Close()
+
+	st := &fakeStore{
+		row:       &store.Claimed{ID: "11111111-1111-4111-8111-111111111111", Spec: exampleSpec(t)},
+		statusErr: errors.New("update failed"),
+	}
+	conciliator := newTestConciliator(t, st, server.URL, io.Discard)
+
+	processed, err := conciliator.processOne()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !processed {
+		t.Fatal("expected the row to be processed")
+	}
+	if !st.tx.rolledBack {
+		t.Error("transaction must be rolled back")
+	}
+	if st.tx.committed {
+		t.Error("transaction must not be committed")
+	}
+}
+
+func TestProcessOneNoRows(t *testing.T) {
+	conciliator := newTestConciliator(t, &fakeStore{}, "http://127.0.0.1:1", io.Discard)
+	processed, err := conciliator.processOne()
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if processed {
+		t.Fatal("no row should not be processed")
+	}
+}

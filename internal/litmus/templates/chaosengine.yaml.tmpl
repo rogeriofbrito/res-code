@@ -1,0 +1,37 @@
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  namespace: "{{workflow.parameters.adminModeNamespace}}"
+  labels:
+    workflow_run_id: "{{ workflow.uid }}"
+    workflow_name: [[ quote .ResourceName ]]
+    app.kubernetes.io/managed-by: res-code
+    res-code.io/experiment-id: [[ quote .WorkflowID ]]
+[[ range .Labels ]]
+    [[ quote .Key ]]: [[ quote .Value ]]
+[[ end ]]
+  annotations:
+    probeRef: "[]"
+  generateName: [[ quote .NamePrefix ]]
+spec:
+  appinfo:
+    appns: [[ quote .Namespace ]]
+    applabel: [[ quote .LabelSelector ]]
+    appkind: [[ quote .Kind ]]
+  engineState: active
+  chaosServiceAccount: [[ quote .ServiceAccount ]]
+  experiments:
+    - name: [[ quote .Experiment ]]
+      spec:
+        components:
+          env:
+[[ range .Env ]]
+            - name: [[ quote .Name ]]
+              value: [[ quote .Value ]]
+[[ end ]]
+[[ if .Probes ]]
+        probe:
+[[ range .Probes ]]
+          - [[ indentTail (toYAML .) 12 ]]
+[[ end ]]
+[[ end ]]
