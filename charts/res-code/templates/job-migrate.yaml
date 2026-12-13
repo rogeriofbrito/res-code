@@ -1,0 +1,13 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "res-code.migrateJobName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "res-code.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    {{- include "res-code.migratePodTemplate" . | nindent 4 }}

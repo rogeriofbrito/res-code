@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: res-code-postgres
+    environment:
+      POSTGRES_USER: res_code
+      POSTGRES_PASSWORD: res_code
+      POSTGRES_DB: res_code
+      TZ: UTC
+    ports:
+      - "5432:5432"
+    volumes:
+      - res_code_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U res_code -d res_code"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  liquibase:
+    build:
+      context: .
+      dockerfile: Dockerfile.migrations
+    container_name: res-code-liquibase
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LIQUIBASE_COMMAND_URL: jdbc:postgresql://postgres:5432/res_code?sslmode=disable
+      LIQUIBASE_COMMAND_USERNAME: res_code
+      LIQUIBASE_COMMAND_PASSWORD: res_code
+    command: ["update"]
+    restart: "no"
+
+volumes:
+  res_code_pgdata:

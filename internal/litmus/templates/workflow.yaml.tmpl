@@ -1,0 +1,92 @@
+kind: Workflow
+apiVersion: argoproj.io/v1alpha1
+metadata:
+  name: [[ quote .ResourceName ]]
+  namespace: [[ quote .AdminNamespace ]]
+  labels:
+    infra_id: [[ quote .InfraID ]]
+    workflow_id: [[ quote .WorkflowID ]]
+    workflows.argoproj.io/controller-instanceid: [[ quote .InfraID ]]
+spec:
+  templates:
+    - name: [[ quote .Experiment ]]
+      inputs: {}
+      outputs: {}
+      metadata: {}
+      steps:
+[[ if .HasInstall ]]
+        - - name: install-chaos-faults
+            template: install-chaos-faults
+            arguments: {}
+[[ end ]]
+        - - name: [[ quote .ResourceName ]]
+            template: [[ quote .ResourceName ]]
+            arguments: {}
+        - - name: cleanup-chaos-resources
+            template: cleanup-chaos-resources
+            arguments: {}
+[[ if .HasInstall ]]
+    - name: install-chaos-faults
+      inputs:
+        artifacts:
+          - name: [[ quote .Experiment ]]
+            path: [[ printf "/tmp/%s.yaml" .Experiment | quote ]]
+            raw:
+              data: |
+[[ indent .ChaosExperiment 16 ]]
+      outputs: {}
+      metadata: {}
+      container:
+        name: ""
+        image: litmuschaos/k8s:2.11.0
+        command:
+          - sh
+          - -c
+        args:
+          - 'kubectl apply -f /tmp/ -n {{workflow.parameters.adminModeNamespace}} && sleep 30'
+        resources: {}
+[[ end ]]
+    - name: cleanup-chaos-resources
+      inputs: {}
+      outputs: {}
+      metadata: {}
+      container:
+        name: ""
+        image: litmuschaos/k8s:2.11.0
+        command:
+          - sh
+          - -c
+        args:
+          - 'kubectl delete chaosengine -l workflow_run_id={{workflow.uid}} -n {{workflow.parameters.adminModeNamespace}}'
+        resources: {}
+    - name: [[ quote .ResourceName ]]
+      inputs:
+        artifacts:
+          - name: [[ quote .ResourceName ]]
+            path: [[ printf "/tmp/chaosengine-%s.yaml" .ResourceName | quote ]]
+            raw:
+              data: |
+[[ indent .ChaosEngine 16 ]]
+      outputs: {}
+      metadata:
+        labels:
+          weight: "10"
+      container:
+        name: ""
+        image: docker.io/litmuschaos/litmus-checker:2.11.0
+        args:
+          - [[ printf "-file=/tmp/chaosengine-%s.yaml" .ResourceName | quote ]]
+          - -saveName=/tmp/engine-name
+        resources: {}
+  entrypoint: [[ quote .Experiment ]]
+  arguments:
+    parameters:
+      - name: adminModeNamespace
+        value: [[ quote .AdminNamespace ]]
+  serviceAccountName: argo-chaos
+  podGC:
+    strategy: OnWorkflowCompletion
+  securityContext:
+    runAsUser: 1000
+    runAsNonRoot: true
+status: {}

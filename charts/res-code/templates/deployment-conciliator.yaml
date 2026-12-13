@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "res-code.resourceName" (dict "root" . "suffix" "conciliator") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "res-code.labels" . | nindent 4 }}
+    app.kubernetes.io/component: conciliator
+spec:
+  replicas: {{ .Values.conciliator.replicas }}
+  selector:
+    matchLabels:
+      {{- include "res-code.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: conciliator
+  template:
+    metadata:
+      labels:
+        {{- include "res-code.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: conciliator
+      {{- with .Values.conciliator.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "res-code.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.conciliator.terminationGracePeriodSeconds }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-for-schema
+          image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_URL" -c 'SELECT 1 FROM experiments' >/dev/null 2>&1; do sleep 2; done
+          envFrom:
+            - secretRef:
+                name: {{ include "res-code.databaseSecretName" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: conciliator
+          image: "{{ include "res-code.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - conciliator
+          envFrom:
+            - configMapRef:
+                name: {{ include "res-code.resourceName" (dict "root" . "suffix" "conciliator-config") }}
+            - secretRef:
+                name: {{ include "res-code.databaseSecretName" . }}
+            - secretRef:
+                name: {{ include "res-code.litmusSecretName" . }}
+          {{- with .Values.conciliator.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.conciliator.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.conciliator.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.conciliator.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

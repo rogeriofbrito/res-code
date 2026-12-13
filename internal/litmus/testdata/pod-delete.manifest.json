@@ -1,0 +1,139 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Workflow",
+  "metadata": {
+    "labels": {
+      "infra_id": "1399ae0a-3643-48f0-8474-1da569c8ad7d",
+      "workflow_id": "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab",
+      "workflows.argoproj.io/controller-instanceid": "1399ae0a-3643-48f0-8474-1da569c8ad7d"
+    },
+    "name": "busybox-pod-delete-0f1e2d3c",
+    "namespace": "litmus"
+  },
+  "spec": {
+    "arguments": {
+      "parameters": [
+        {
+          "name": "adminModeNamespace",
+          "value": "litmus"
+        }
+      ]
+    },
+    "entrypoint": "pod-delete",
+    "podGC": {
+      "strategy": "OnWorkflowCompletion"
+    },
+    "securityContext": {
+      "runAsNonRoot": true,
+      "runAsUser": 1000
+    },
+    "serviceAccountName": "argo-chaos",
+    "templates": [
+      {
+        "inputs": {},
+        "metadata": {},
+        "name": "pod-delete",
+        "outputs": {},
+        "steps": [
+          [
+            {
+              "arguments": {},
+              "name": "install-chaos-faults",
+              "template": "install-chaos-faults"
+            }
+          ],
+          [
+            {
+              "arguments": {},
+              "name": "busybox-pod-delete-0f1e2d3c",
+              "template": "busybox-pod-delete-0f1e2d3c"
+            }
+          ],
+          [
+            {
+              "arguments": {},
+              "name": "cleanup-chaos-resources",
+              "template": "cleanup-chaos-resources"
+            }
+          ]
+        ]
+      },
+      {
+        "container": {
+          "args": [
+            "kubectl apply -f /tmp/ -n {{workflow.parameters.adminModeNamespace}} \u0026\u0026 sleep 30"
+          ],
+          "command": [
+            "sh",
+            "-c"
+          ],
+          "image": "litmuschaos/k8s:2.11.0",
+          "name": "",
+          "resources": {}
+        },
+        "inputs": {
+          "artifacts": [
+            {
+              "name": "pod-delete",
+              "path": "/tmp/pod-delete.yaml",
+              "raw": {
+                "data": "apiVersion: litmuschaos.io/v1alpha1\ndescription:\n  message: |\n    Deletes a pod belonging to a deployment/statefulset/daemonset\nkind: ChaosExperiment\nmetadata:\n  name: pod-delete\n  labels:\n    name: pod-delete\n    app.kubernetes.io/part-of: litmus\n    app.kubernetes.io/component: chaosexperiment\n    app.kubernetes.io/version: 3.22.0\nspec:\n  definition:\n    scope: Namespaced\n    permissions:\n      - apiGroups:\n          - \"\"\n        resources:\n          - pods\n        verbs:\n          - create\n          - delete\n          - get\n          - list\n          - patch\n          - update\n          - deletecollection\n      - apiGroups:\n          - \"\"\n        resources:\n          - events\n        verbs:\n          - create\n          - get\n          - list\n          - patch\n          - update\n      - apiGroups:\n          - \"\"\n        resources:\n          - configmaps\n        verbs:\n          - get\n          - list\n      - apiGroups:\n          - \"\"\n        resources:\n          - pods/log\n        verbs:\n          - get\n          - list\n          - watch\n      - apiGroups:\n          - \"\"\n        resources:\n          - pods/exec\n        verbs:\n          - get\n          - list\n          - create\n      - apiGroups:\n          - apps\n        resources:\n          - deployments\n          - statefulsets\n          - replicasets\n          - daemonsets\n        verbs:\n          - list\n          - get\n      - apiGroups:\n          - apps.openshift.io\n        resources:\n          - deploymentconfigs\n        verbs:\n          - list\n          - get\n      - apiGroups:\n          - \"\"\n        resources:\n          - replicationcontrollers\n        verbs:\n          - get\n          - list\n      - apiGroups:\n          - argoproj.io\n        resources:\n          - rollouts\n        verbs:\n          - list\n          - get\n      - apiGroups:\n          - batch\n        resources:\n          - jobs\n        verbs:\n          - create\n          - list\n          - get\n          - delete\n          - deletecollection\n      - apiGroups:\n          - litmuschaos.io\n        resources:\n          - chaosengines\n          - chaosexperiments\n          - chaosresults\n        verbs:\n          - create\n          - list\n          - get\n          - patch\n          - update\n          - delete\n    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.22.0\n    imagePullPolicy: Always\n    args:\n      - -c\n      - ./experiments -name pod-delete\n    command:\n      - /bin/bash\n    env:\n      - name: TOTAL_CHAOS_DURATION\n        value: \"15\"\n      - name: RAMP_TIME\n        value: \"\"\n      - name: FORCE\n        value: \"true\"\n      - name: CHAOS_INTERVAL\n        value: \"5\"\n      - name: PODS_AFFECTED_PERC\n        value: \"\"\n      - name: TARGET_CONTAINER\n        value: \"\"\n      - name: TARGET_PODS\n        value: \"\"\n      - name: DEFAULT_HEALTH_CHECK\n        value: \"false\"\n      - name: NODE_LABEL\n        value: \"\"\n      - name: SEQUENCE\n        value: parallel\n    labels:\n      name: pod-delete\n      app.kubernetes.io/part-of: litmus\n      app.kubernetes.io/component: experiment-job\n      app.kubernetes.io/version: 3.22.0\n"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "name": "install-chaos-faults",
+        "outputs": {}
+      },
+      {
+        "container": {
+          "args": [
+            "kubectl delete chaosengine -l workflow_run_id={{workflow.uid}} -n {{workflow.parameters.adminModeNamespace}}"
+          ],
+          "command": [
+            "sh",
+            "-c"
+          ],
+          "image": "litmuschaos/k8s:2.11.0",
+          "name": "",
+          "resources": {}
+        },
+        "inputs": {},
+        "metadata": {},
+        "name": "cleanup-chaos-resources",
+        "outputs": {}
+      },
+      {
+        "container": {
+          "args": [
+            "-file=/tmp/chaosengine-busybox-pod-delete-0f1e2d3c.yaml",
+            "-saveName=/tmp/engine-name"
+          ],
+          "image": "docker.io/litmuschaos/litmus-checker:2.11.0",
+          "name": "",
+          "resources": {}
+        },
+        "inputs": {
+          "artifacts": [
+            {
+              "name": "busybox-pod-delete-0f1e2d3c",
+              "path": "/tmp/chaosengine-busybox-pod-delete-0f1e2d3c.yaml",
+              "raw": {
+                "data": "apiVersion: litmuschaos.io/v1alpha1\nkind: ChaosEngine\nmetadata:\n  namespace: \"{{workflow.parameters.adminModeNamespace}}\"\n  labels:\n    workflow_run_id: \"{{ workflow.uid }}\"\n    workflow_name: \"busybox-pod-delete-0f1e2d3c\"\n    app.kubernetes.io/managed-by: res-code\n    res-code.io/experiment-id: \"0f1e2d3c-aaaa-bbbb-cccc-0123456789ab\"\n\n    \"env\": \"staging\"\n\n    \"team\": \"payments\"\n\n  annotations:\n    probeRef: \"[]\"\n  generateName: \"busybox-pod-delete-0f1e2d3c-\"\nspec:\n  appinfo:\n    appns: \"busybox\"\n    applabel: \"app=busybox\"\n    appkind: \"deployment\"\n  engineState: active\n  chaosServiceAccount: \"litmus-admin\"\n  experiments:\n    - name: \"pod-delete\"\n      spec:\n        components:\n          env:\n\n            - name: \"TOTAL_CHAOS_DURATION\"\n              value: \"60\"\n\n            - name: \"FORCE\"\n              value: \"false\"\n\n            - name: \"PODS_AFFECTED_PERC\"\n              value: \"100\"\n\n            - name: \"TARGET_CONTAINER\"\n              value: \"busybox\"\n\n\n        probe:\n\n          - cmdProbe/inputs:\n              command: echo fake2\n              comparator:\n                criteria: equal\n                type: string\n                value: fake2\n            mode: SOT\n            name: fake2\n            runProperties:\n              probeTimeout: 3s\n              interval: 3s\n            type: cmdProbe\n"
+              }
+            }
+          ]
+        },
+        "metadata": {
+          "labels": {
+            "weight": "10"
+          }
+        },
+        "name": "busybox-pod-delete-0f1e2d3c",
+        "outputs": {}
+      }
+    ]
+  },
+  "status": {}
+}

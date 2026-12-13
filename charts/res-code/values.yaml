@@ -1,0 +1,103 @@
+# Default values for res-code.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: res-code
+  # Defaults to Chart.appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+migrations:
+  image:
+    repository: res-code-migrations
+    # Defaults to Chart.appVersion when empty. Bump this tag when the
+    # changelog changes so Helm replaces the migration Job.
+    tag: ""
+    pullPolicy: IfNotPresent
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  resources: {}
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+api:
+  replicas: 2
+  port: 8080
+  # Must exceed config.shutdownGrace so the server can drain in-flight requests.
+  terminationGracePeriodSeconds: 45
+  resources: {}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+conciliator:
+  replicas: 1
+  # Must exceed config.shutdownGrace so an in-flight reconcile can finish.
+  terminationGracePeriodSeconds: 45
+  resources: {}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+config:
+  dbMaxConns: 10
+  logLevel: info
+  shutdownGrace: 30s
+  pollInterval: 2s
+  reconcileTimeout: 30s
+  litmusTimeout: 15s
+  litmusAllowedExperiments: "pod-delete,pod-cpu-hog,pod-memory-hog,network-loss"
+
+litmus:
+  # In-cluster Litmus GraphQL endpoint, for example:
+  # http://chaos-litmus-frontend-service.litmus.svc.cluster.local:9091/api/query
+  endpoint: ""
+  authMode: static_token
+  projectID: ""
+  infraID: ""
+  chaosServiceAccount: litmus-admin
+  # Reference an existing Secret instead of putting credentials in values.
+  # Expected keys depend on authMode: LITMUS_ACCESS_TOKEN, or
+  # LITMUS_AUTH_ENDPOINT/LITMUS_USERNAME/LITMUS_PASSWORD.
+  existingSecret: ""
+  accessToken: ""
+  authEndpoint: ""
+  username: ""
+  password: ""
+
+postgres:
+  # Namespace holding the in-chart PostgreSQL. It must differ from the release
+  # namespace and defaults to <release-namespace>-postgres.
+  namespace: ""
+  createNamespace: true
+  image:
+    repository: postgres
+    tag: "17-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    username: res_code
+    # Generated when empty and preserved across upgrades via lookup.
+    password: ""
+    database: res_code
+  persistence:
+    size: 1Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
