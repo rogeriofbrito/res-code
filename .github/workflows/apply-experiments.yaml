@@ -1,0 +1,91 @@
+name: Apply experiments
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/*.yaml'
+      - 'experiments/*.yml'
+      - 'experiments/**/*.yaml'
+      - 'experiments/**/*.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apply-experiments-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find newly added experiment files
+        id: added
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            mapfile -t files < <(git ls-files experiments | grep -E '\.ya?ml$' || true)
+          else
+            mapfile -t files < <(git diff --diff-filter=A --name-only \
+              "$BEFORE_SHA" "$AFTER_SHA" -- experiments | grep -E '\.ya?ml$' || true)
+          fi
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No newly added YAML files under experiments/."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "${files[@]}" | tee /tmp/experiment-files.txt
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Connect to Tailscale
+        if: steps.added.outputs.found == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
+          tags: ${{ vars.TAILSCALE_TAGS || 'tag:ci' }}
+
+      - name: Install yq
+        if: steps.added.outputs.found == 'true'
+        env:
+          YQ_VERSION: v4.55.1
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/yq \
+            "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          sudo install -m 0755 /tmp/yq /usr/local/bin/yq
+          yq --version
+
+      - name: Submit experiments
+        if: steps.added.outputs.found == 'true'
+        env:
+          EXPERIMENTS_URL: ${{ vars.EXPERIMENTS_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EXPERIMENTS_URL:-}" ]; then
+            echo "::error::EXPERIMENTS_URL repository variable is not set"
+            exit 1
+          fi
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            json="$(mktemp --suffix=.json)"
+            yq -o=json '.' "$file" > "$json"
+            key="gha-$(sha256sum "$file" | cut -d' ' -f1)"
+            echo "Submitting ${file} (Idempotency-Key: ${key})"
+            curl --fail-with-body -sS \
+              --retry 3 --retry-delay 2 --retry-connrefused \
+              -X POST "$EXPERIMENTS_URL" \
+              -H 'Content-Type: application/json' \
+              -H "Idempotency-Key: ${key}" \
+              --data-binary @"$json"
+            echo
+          done < /tmp/experiment-files.txt
