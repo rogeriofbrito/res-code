@@ -1,8 +1,8 @@
 # Experiment repository
 
 Each `*.yaml` or `*.yml` file in this directory is an experiment request with the
-same shape as the JSON body of `POST /experiments`. When a file is **added** to
-`main`, the [Apply experiments](../.github/workflows/apply-experiments.yaml)
+same shape as the JSON body of `POST /experiments`. When a file is **added**, the
+[Apply experiments](../.github/workflows/apply-experiments.yaml)
 workflow converts it to JSON and submits it to the API.
 
 Only additions are submitted. Modifications and deletions do not trigger a

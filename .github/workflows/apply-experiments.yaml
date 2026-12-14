@@ -2,12 +2,6 @@ name: Apply experiments
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'experiments/*.yaml'
-      - 'experiments/*.yml'
-      - 'experiments/**/*.yaml'
-      - 'experiments/**/*.yml'
 
 permissions:
   contents: read
