@@ -1,12 +1,13 @@
 # Experiment repository
 
 Each `*.yaml` or `*.yml` file in this directory is an experiment request with the
-same shape as the JSON body of `POST /experiments`. When a file is **added**, the
+same shape as the JSON body of `POST /experiments`. When a pushed commit contains
+a file that is not present on `main`, the
 [Apply experiments](../.github/workflows/apply-experiments.yaml)
 workflow converts it to JSON and submits it to the API.
 
-Only additions are submitted. Modifications and deletions do not trigger a
-submission.
+Only files that exist in the pushed commit but are absent from `main` are
+submitted. Modifications to files that already exist on `main` are ignored.
 
 ## Example
 

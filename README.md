@@ -96,9 +96,9 @@ helm install res-code charts/res-code --namespace res-code --create-namespace \
 ## Experiment repository
 
 YAML experiment requests can be kept in [experiments/](experiments/). Every push triggers
-the [Apply experiments](.github/workflows/apply-experiments.yaml) workflow; when the push
-adds a YAML file under that directory, it joins the Tailscale tailnet, converts the file to
-JSON, and submits it to `POST /experiments`. See
+the [Apply experiments](.github/workflows/apply-experiments.yaml) workflow; when the pushed
+commit contains a YAML file under that directory that is not present on `main`, it joins the
+Tailscale tailnet, converts the file to JSON, and submits it to `POST /experiments`. See
 [experiments/README.md](experiments/README.md) for the required secrets and variables.
 
 ## Test

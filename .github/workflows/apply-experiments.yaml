@@ -21,19 +21,13 @@ jobs:
 
       - name: Find newly added experiment files
         id: added
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            mapfile -t files < <(git ls-files experiments | grep -E '\.ya?ml$' || true)
-          else
-            mapfile -t files < <(git diff --diff-filter=A --name-only \
-              "$BEFORE_SHA" "$AFTER_SHA" -- experiments | grep -E '\.ya?ml$' || true)
-          fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          mapfile -t files < <(git diff --diff-filter=A --name-only \
+            origin/main...HEAD -- experiments | grep -E '\.ya?ml$' || true)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "No newly added YAML files under experiments/."
+            echo "No experiment YAML files added relative to main."
             echo "found=false" >> "$GITHUB_OUTPUT"
           else
             printf '%s\n' "${files[@]}" | tee /tmp/experiment-files.txt
