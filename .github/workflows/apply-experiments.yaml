@@ -27,13 +27,30 @@ jobs:
 
       - name: Find newly added experiment files
         id: added
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          mapfile -t files < <(git diff --diff-filter=A --name-only \
-            origin/main...HEAD -- experiments | grep -E '\.ya?ml$' || true)
+          if [ "${GITHUB_REF_NAME:-}" = "main" ]; then
+            # On a push to main, origin/main already points at HEAD, so compare
+            # against the previous main tip (the base of the merged change).
+            base="$BEFORE_SHA"
+            if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base="$(git rev-parse --verify -q 'HEAD^' || true)"
+            fi
+            if [ -n "$base" ]; then
+              mapfile -t files < <(git diff --diff-filter=A --name-only \
+                "$base" HEAD -- experiments | grep -E '\.ya?ml$' || true)
+            else
+              mapfile -t files < <(git ls-files experiments | grep -E '\.ya?ml$' || true)
+            fi
+          else
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            mapfile -t files < <(git diff --diff-filter=A --name-only \
+              origin/main...HEAD -- experiments | grep -E '\.ya?ml$' || true)
+          fi
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "No experiment YAML files added relative to main."
+            echo "No experiment YAML files added."
             echo "found=false" >> "$GITHUB_OUTPUT"
           else
             printf '%s\n' "${files[@]}" | tee /tmp/experiment-files.txt
