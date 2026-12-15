@@ -79,7 +79,7 @@ jobs:
       - name: Submit experiments
         if: steps.added.outputs.found == 'true'
         env:
-          EXPERIMENTS_URL: ${{ vars.EXPERIMENTS_URL }}
+          EXPERIMENTS_URL: ${{ secrets.EXPERIMENTS_URL }}
         run: |
           set -euo pipefail
           if [ -z "${EXPERIMENTS_URL:-}" ]; then

@@ -1,0 +1,30 @@
+name: busybox-pod-delete
+description: Validates that busybox survives pod deletion
+target:
+  namespace: busybox
+  kind: deployment
+  label_selector: app=busybox
+  container: busybox
+chaos:
+  experiment: pod-delete-3
+  duration: 60s
+  parameters:
+    TOTAL_CHAOS_DURATION: "60"
+    PODS_AFFECTED_PERC: "100"
+    FORCE: "false"
+  probe:
+    - name: fake2
+      type: cmdProbe
+      mode: SOT
+      cmdProbe/inputs:
+        command: echo fake2
+        comparator:
+          criteria: equal
+          type: string
+          value: fake2
+      runProperties:
+        probeTimeout: 3s
+        interval: 3s
+labels:
+  team: payments
+  env: staging
