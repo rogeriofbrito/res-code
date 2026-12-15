@@ -56,12 +56,12 @@ Repository secrets:
 |---|---|
 | `TAILSCALE_OAUTH_CLIENT_ID` | Tailscale OAuth client ID with `auth_keys` write scope |
 | `TAILSCALE_OAUTH_SECRET` | Tailscale OAuth client secret |
+| `EXPERIMENTS_URL` | Full res-code API endpoint reachable over the tailnet, e.g. `http://res-code.<tailnet>.ts.net:8080/experiments`. Must be the res-code API `/experiments` endpoint, not the Litmus GraphQL `/api/query` endpoint |
 
 Repository variables:
 
 | Variable | Description |
 |---|---|
-| `EXPERIMENTS_URL` | Full API endpoint reachable over the tailnet, e.g. `http://res-code.<tailnet>.ts.net:8080/experiments` |
 | `TAILSCALE_TAGS` | Optional, comma-separated tags for the ephemeral CI node; defaults to `tag:ci` |
 
 The workflow authenticates as an ephemeral Tailscale node, converts each added

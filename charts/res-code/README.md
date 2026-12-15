@@ -134,6 +134,17 @@ curl -i http://localhost:8080/experiments \
   --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 
+To expose the API through a NodePort instead, install or upgrade with:
+
+```bash
+helm upgrade --install res-code charts/res-code -n res-code \
+  --set api.service.type=NodePort \
+  --set api.service.nodePort=30080
+```
+
+Then call `http://<node-ip>:30080/experiments`. Omit `api.service.nodePort` to let Kubernetes
+allocate one; the release NOTES show how to read it.
+
 ## Persistence and uninstall
 
 PostgreSQL data lives on a PVC created by the StatefulSet (`postgres.persistence.size`,
@@ -156,6 +167,8 @@ dedicated namespace that the chart will not own.
 | `migrations.resources` | `{}` | Migration Job resources |
 | `api.replicas` | `2` | API replicas |
 | `api.port` | `8080` | API container/service port; also sets `HTTP_ADDR` |
+| `api.service.type` | `ClusterIP` | API Service type: `ClusterIP` or `NodePort` |
+| `api.service.nodePort` | `""` | Optional fixed nodePort (requires `api.service.type=NodePort`); empty lets Kubernetes allocate one |
 | `api.terminationGracePeriodSeconds` | `45` | Must exceed `config.shutdownGrace` |
 | `api.resources` | `{}` | API resources |
 | `conciliator.replicas` | `1` | Conciliator replicas (safe to scale) |

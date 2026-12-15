@@ -30,6 +30,11 @@ serviceAccount:
 api:
   replicas: 2
   port: 8080
+  service:
+    # ClusterIP or NodePort.
+    type: ClusterIP
+    # Optional fixed nodePort for type NodePort; leave empty to let Kubernetes allocate one.
+    nodePort: ""
   # Must exceed config.shutdownGrace so the server can drain in-flight requests.
   terminationGracePeriodSeconds: 45
   resources: {}
