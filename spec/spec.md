@@ -507,8 +507,10 @@ set +a
 go run ./cmd/res-code server
 ```
 
-`docker compose up -d --build` also runs the Liquibase migration container after
-PostgreSQL becomes healthy; wait for it to exit before starting a process.
+Build the migration image with `docker build -f Dockerfile.migrations -t
+res-code-migrations:0.1.0 .`; `docker compose up -d` then runs the `migrations`
+(Liquibase) container after PostgreSQL becomes healthy. Wait for it to exit before
+starting a process.
 
 `.env.local` also contains the local PostgreSQL DSN matching `docker-compose.yml`:
 

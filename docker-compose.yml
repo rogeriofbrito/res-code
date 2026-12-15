@@ -19,10 +19,8 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  liquibase:
-    build:
-      context: .
-      dockerfile: Dockerfile.migrations
+  migrations:
+    image: res-code-migrations:0.1.0
     container_name: res-code-liquibase
     depends_on:
       postgres:

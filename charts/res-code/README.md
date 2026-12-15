@@ -23,8 +23,11 @@ docker build -t res-code:0.1.0 .
 docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
 
 # Example for a kind cluster:
-kind load docker-image res-code:0.1.0 res-code:0.1.0 --name <cluster-name>
 kind load docker-image res-code:0.1.0 res-code-migrations:0.1.0 --name <cluster-name>
+
+# Example for other Kubernetes clusters with containerd nodes:
+make load-image IMAGE=res-code:0.1.0 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
+make load-image IMAGE=res-code-migrations:0.1.0 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
 ```
 
 Set `image.repository`/`image.tag` and `migrations.image.repository`/`migrations.image.tag`
