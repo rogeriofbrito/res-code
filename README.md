@@ -19,14 +19,15 @@ The binary exposes two commands: `server` and `conciliator`.
 Start PostgreSQL and run the Liquibase migrations:
 
 ```bash
-docker compose up -d --build
+docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
+docker compose up -d
 ```
 
 Compose starts PostgreSQL, waits for it to become healthy, and then runs the
-`liquibase` service. Check that migrations completed before starting the app:
+`migrations` service. Check that migrations completed before starting the app:
 
 ```bash
-docker compose logs -f liquibase
+docker compose logs -f migrations
 ```
 
 Litmus access details live in `.env.local` at the repository root (never
@@ -65,7 +66,8 @@ Schema migrations are owned by [Liquibase](https://www.liquibase.org/):
 - `migrations/changelog.yaml` and `migrations/0001_init.sql` are the changelog.
 - `Dockerfile.migrations` builds the `res-code-migrations` image (Liquibase 4.31 with the
   changelog baked in).
-- `docker compose up` runs it automatically after PostgreSQL is healthy.
+- `docker compose up` runs the `migrations` service with that image after PostgreSQL is
+  healthy.
 - The Helm chart runs the same image as a Kubernetes `Job`; the API and conciliator wait for
   the schema before starting.
 
