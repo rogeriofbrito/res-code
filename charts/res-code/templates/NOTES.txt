@@ -2,6 +2,13 @@ res-code has been deployed.
 
 API:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "res-code.resourceName" (dict "root" . "suffix" "api") }} 8080:{{ .Values.api.port }}
+{{- if eq .Values.api.service.type "NodePort" }}
+{{- if .Values.api.service.nodePort }}
+  NodePort: http://<node-ip>:{{ .Values.api.service.nodePort }}/experiments
+{{- else }}
+  NodePort: kubectl -n {{ .Release.Namespace }} get svc {{ include "res-code.resourceName" (dict "root" . "suffix" "api") }} -o jsonpath='{.spec.ports[0].nodePort}'
+{{- end }}
+{{- end }}
 
 Submit an experiment:
   curl -i http://localhost:8080/experiments \
