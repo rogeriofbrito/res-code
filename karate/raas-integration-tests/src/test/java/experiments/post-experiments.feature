@@ -23,7 +23,7 @@ Feature: POST /experiments
     * assert Java.type('java.time.Instant').parse(response.created_at) != null
     * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
 
-    * def row = Java.type('experiments.ExperimentDatabase').awaitStatus(idempotencyKey, 'RECONCILED', 60)
+    * def row = Java.type('experiments.ExperimentDatabase').awaitStatus(response.id, 'RECONCILED', 60)
     * match row.id == response.id
     * match row.name == experimentName
     * match row.status == 'RECONCILED'

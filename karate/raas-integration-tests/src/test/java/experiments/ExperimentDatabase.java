@@ -17,18 +17,18 @@ public final class ExperimentDatabase {
     private ExperimentDatabase() {
     }
 
-    public static Map<String, Object> findByKey(String idempotencyKey) throws Exception {
+    public static Map<String, Object> findById(String id) throws Exception {
         ConnectionConfig config = ConnectionConfig.parse(resolveDatabaseUrl());
         try (Connection connection = config.connect();
              PreparedStatement statement = connection.prepareStatement(
                      "SELECT id::text AS id, name, status::text AS status, " +
                              "idempotency_key, spec::text AS spec " +
-                             "FROM experiments WHERE idempotency_key = ?")) {
-            statement.setString(1, idempotencyKey);
+                             "FROM experiments WHERE id = ?::uuid")) {
+            statement.setString(1, id);
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (!resultSet.next()) {
                     throw new AssertionError(
-                            "experiment not found in PostgreSQL for idempotency key " + idempotencyKey);
+                            "experiment not found in PostgreSQL for id " + id);
                 }
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", resultSet.getString("id"));
@@ -42,9 +42,9 @@ public final class ExperimentDatabase {
     }
 
     public static Map<String, Object> awaitStatus(
-            String idempotencyKey, String expectedStatus, int timeoutSeconds) throws Exception {
+            String id, String expectedStatus, int timeoutSeconds) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        Map<String, Object> row = findByKey(idempotencyKey);
+        Map<String, Object> row = findById(id);
         while (true) {
             String status = (String) row.get("status");
             if (expectedStatus.equals(status)) {
@@ -52,15 +52,15 @@ public final class ExperimentDatabase {
             }
             if ("FAILED".equals(status)) {
                 throw new AssertionError(
-                        "experiment " + idempotencyKey + " has status FAILED, expected " + expectedStatus);
+                        "experiment " + id + " has status FAILED, expected " + expectedStatus);
             }
             if (System.nanoTime() >= deadline) {
                 throw new AssertionError(
-                        "timed out waiting for experiment " + idempotencyKey +
+                        "timed out waiting for experiment " + id +
                                 " to reach status " + expectedStatus + "; last status was " + status);
             }
             Thread.sleep(STATUS_POLL_MILLIS);
-            row = findByKey(idempotencyKey);
+            row = findById(id);
         }
     }
 
