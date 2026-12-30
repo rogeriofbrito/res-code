@@ -82,7 +82,7 @@ Content-Type: application/json
 Idempotency-Key: <optional>
 ```
 
-This is the only HTTP route exposed. Request bodies are limited to **1 MiB**.
+`GET /healthz` is the health check route. Request bodies to `POST /experiments` are limited to **1 MiB**.
 
 ### 4.2 Request model
 
@@ -93,7 +93,9 @@ This is the only HTTP route exposed. Request bodies are limited to **1 MiB**.
   "target": {
     "namespace": "busybox",
     "kind": "deployment",
-    "label_selector": "app=busybox",
+    "labelSelector": [
+      { "name": "app", "value": "busybox" }
+    ],
     "container": "busybox"
   },
   "chaos": {
@@ -139,7 +141,7 @@ The canonical example is kept in `spec/examples/pod-delete/res-code-definition.j
 | `description` | string | no | ≤ 1024 chars |
 | `target.namespace` | string | yes | DNS-1123 label |
 | `target.kind` | string | no | One of `Deployment`, `StatefulSet`, `DaemonSet`, `Pod` (case-insensitive, normalized). Default `Deployment` |
-| `target.label_selector` | string | yes | Valid Kubernetes label selector |
+| `target.labelSelector` | array\<LabelSelectorEntry\> | yes | Exactly one entry for now (multiple entries reserved for future support). Each entry has `name` (valid Kubernetes label key) and `value` (non-empty valid label value); rendered as `name=value` in `applabel` |
 | `target.container` | string | no | ≤ 253 chars |
 | `chaos.experiment` | string | yes | Must be in the configured allowlist |
 | `chaos.duration` | string | yes | Go duration, `1s`–`24h`; rendered as `TOTAL_CHAOS_DURATION` in seconds |
@@ -459,6 +461,11 @@ state.
 - If it does not finish, cancel the context; the transaction rolls back and the row
   remains `PENDING` for another instance.
 
+### 6.7 Health check
+
+The conciliator serves `GET /healthz` on `HEALTH_ADDR` (default `:8081`),
+returning `200 OK` with `{"status":"ok"}`.
+
 ## 7. Configuration
 
 Loaded from environment variables (flags may override operational settings).
@@ -468,7 +475,8 @@ Invalid configuration fails startup with a clear message.
 |---|---|---|---|
 | `DATABASE_URL` | yes | — | PostgreSQL DSN |
 | `DB_MAX_CONNS` | no | `10` | Connection pool size |
-| `HTTP_ADDR` | no | `:8080` | Server listen address |
+| `HTTP_ADDR` | no | `:8080` | Server listen address (also serves `GET /healthz`) |
+| `HEALTH_ADDR` | no | `:8081` | Conciliator health check listen address |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn`, `error` |
 | `POLL_INTERVAL` | no | `2s` | Conciliator idle poll interval |
 | `RECONCILE_TIMEOUT` | no | `30s` | Bound for the whole claim/reconcile transaction; must exceed `LITMUS_TIMEOUT` |
@@ -560,8 +568,9 @@ Rules:
 
 - Two container images: the static Go application and the Liquibase migration image.
 - **Server:** Kubernetes `Deployment` (replicas ≥ 2), `Service`, TCP liveness/readiness
-  probes (no HTTP health route by design).
-- **Conciliator:** Kubernetes `Deployment` (replicas ≥ 1, scale freely). No Service.
+  probes; `GET /healthz` is also exposed on `HTTP_ADDR`.
+- **Conciliator:** Kubernetes `Deployment` (replicas ≥ 1, scale freely). No Service;
+  serves `GET /healthz` on `HEALTH_ADDR`.
 - **Migrations:** `Job` running the Liquibase migration image (`update`) against
   PostgreSQL. The Deployments use a `wait-for-schema` init container so they start after
   the changelog is applied. Liquibase serializes concurrent runners with

@@ -14,6 +14,7 @@ import (
 
 	"github.com/rogeriofbrito/res-code/internal/api"
 	"github.com/rogeriofbrito/res-code/internal/config"
+	"github.com/rogeriofbrito/res-code/internal/health"
 	"github.com/rogeriofbrito/res-code/internal/litmus"
 	"github.com/rogeriofbrito/res-code/internal/reconcile"
 	"github.com/rogeriofbrito/res-code/internal/store"
@@ -62,6 +63,7 @@ func runServer() error {
 
 	mux := http.NewServeMux()
 	api.NewHandler(st, cfg.LitmusAllowedExperiments, logger).Register(mux)
+	health.Register(mux)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -132,31 +134,78 @@ func runConciliator() error {
 	conciliator := reconcile.New(st, renderer, client, logger,
 		cfg.PollInterval, cfg.ReconcileTimeout)
 
+	healthSrv := newHealthServer(cfg.HealthAddr)
+	healthErrCh := make(chan error, 1)
+	go func() { healthErrCh <- healthSrv.ListenAndServe() }()
+	logger.Info("conciliator.health.started", "addr", cfg.HealthAddr)
+
 	done := make(chan error, 1)
 	go func() { done <- conciliator.Run(ctx) }()
 	logger.Info("conciliator.started",
 		"poll_interval", cfg.PollInterval,
 		"reconcile_timeout", cfg.ReconcileTimeout)
 
+	var healthErr error
 	select {
 	case err := <-done:
+		shutdownHTTP(healthSrv)
 		return err
+	case err := <-healthErrCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			healthErr = fmt.Errorf("health server: %w", err)
+			logger.Error("conciliator.health.failed", "error", err)
+		}
+		stop()
+		logger.Info("conciliator.stopping")
 	case <-ctx.Done():
 		logger.Info("conciliator.stopping")
 	}
 
 	select {
 	case err := <-done:
+		shutdownHTTP(healthSrv)
+		if healthErr != nil {
+			return healthErr
+		}
 		return err
 	case <-time.After(cfg.ShutdownGrace):
 		logger.Warn("conciliator.shutdown_timeout", "grace", cfg.ShutdownGrace)
 		conciliator.CancelInflight()
 		select {
 		case err := <-done:
+			shutdownHTTP(healthSrv)
+			if healthErr != nil {
+				return healthErr
+			}
 			return err
 		case <-time.After(5 * time.Second):
+			shutdownHTTP(healthSrv)
+			if healthErr != nil {
+				return healthErr
+			}
 			return errors.New("conciliator did not stop after shutdown grace")
 		}
+	}
+}
+
+func newHealthServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	health.Register(mux)
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+func shutdownHTTP(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
 	}
 }
 

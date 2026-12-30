@@ -1,3 +1,5 @@
 actionlint 1.7.12
 helm 4.3.0
 golang 1.26.1
+maven 3.10.3
+java temurin-17.0.6+10

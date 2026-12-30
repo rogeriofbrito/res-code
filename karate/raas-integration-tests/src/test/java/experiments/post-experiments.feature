@@ -41,7 +41,7 @@ Feature: POST /experiments
     * match chaosEngine.kind == 'ChaosEngine'
     * match chaosEngine.metadata.labels['res-code.io/experiment-id'] == response.id
     * match chaosEngine.spec.appinfo.appns == payload.target.namespace
-    * match chaosEngine.spec.appinfo.applabel == payload.target.label_selector
+    * match chaosEngine.spec.appinfo.applabel == 'app=busybox'
     * match chaosEngine.spec.appinfo.appkind == payload.target.kind
     * match chaosEngine.spec.experiments[0].name == payload.chaos.experiment
     * def envList = chaosEngine.spec.experiments[0].spec.components.env

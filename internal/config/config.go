@@ -20,6 +20,7 @@ type Config struct {
 	DBMaxConns  int32
 
 	HTTPAddr      string
+	HealthAddr    string
 	LogLevel      slog.Level
 	ShutdownGrace time.Duration
 
@@ -71,6 +72,7 @@ func loadCommon() (*Config, error) {
 		LitmusChaosServiceAccount: "litmus-admin",
 		DBMaxConns:                10,
 		HTTPAddr:                  ":8080",
+		HealthAddr:                ":8081",
 		LogLevel:                  slog.LevelInfo,
 		ShutdownGrace:             30 * time.Second,
 		PollInterval:              2 * time.Second,
@@ -86,6 +88,9 @@ func loadCommon() (*Config, error) {
 		return nil, err
 	}
 	if c.HTTPAddr, err = nonEmptyEnv("HTTP_ADDR", c.HTTPAddr); err != nil {
+		return nil, err
+	}
+	if c.HealthAddr, err = nonEmptyEnv("HEALTH_ADDR", c.HealthAddr); err != nil {
 		return nil, err
 	}
 	if c.LogLevel, err = logLevelEnv("LOG_LEVEL", c.LogLevel); err != nil {
