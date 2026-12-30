@@ -31,14 +31,7 @@ docker compose logs -f migrations
 ```
 
 Litmus access details live in `.env.local` at the repository root (never
-committed). It already contains the local PostgreSQL DSN. Export it for every
-local run:
-
-```bash
-set -a
-. ./.env.local
-set +a
-```
+committed). It already contains the local PostgreSQL DSN.
 
 The conciliator additionally requires `LITMUS_PROJECT_ID` and `LITMUS_INFRA_ID`
 in `.env.local`.
@@ -46,8 +39,8 @@ in `.env.local`.
 ## Run
 
 ```bash
-go run ./cmd/res-code server
-go run ./cmd/res-code conciliator
+set -a; . ./.env.local; set +a; go run ./cmd/res-code server
+set -a; . ./.env.local; set +a; go run ./cmd/res-code conciliator
 ```
 
 Submit the example experiment:
