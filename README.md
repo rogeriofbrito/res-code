@@ -19,12 +19,12 @@ The binary exposes two commands: `server` and `conciliator`.
 Start PostgreSQL and run the Liquibase migrations:
 
 ```bash
-docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
 docker compose up -d
 ```
 
-Compose starts PostgreSQL, waits for it to become healthy, and then runs the
-`migrations` service. Check that migrations completed before starting the app:
+Compose builds the migration image from `Dockerfile.migrations`, starts
+PostgreSQL, waits for it to become healthy, and then runs the `migrations`
+service. Check that migrations completed before starting the app:
 
 ```bash
 docker compose logs -f migrations
@@ -59,15 +59,15 @@ Schema migrations are owned by [Liquibase](https://www.liquibase.org/):
 - `migrations/changelog.yaml` and `migrations/0001_init.sql` are the changelog.
 - `Dockerfile.migrations` builds the `res-code-migrations` image (Liquibase 4.31 with the
   changelog baked in).
-- `docker compose up` runs the `migrations` service with that image after PostgreSQL is
-  healthy.
+- `docker compose up` builds that image and runs the `migrations` service after PostgreSQL
+  is healthy.
 - The Helm chart runs the same image as a Kubernetes `Job`; the API and conciliator wait for
   the schema before starting.
 
 The initial changeset adopts an existing database created by the previous Go migrator by
 recording itself as `MARK_RAN` when `experiments` already exists.
 
-Build the migration image with:
+For Kubernetes, build the migration image with:
 
 ```bash
 docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
@@ -102,15 +102,6 @@ the file to JSON, and submits it to `POST /experiments`. See
 ```bash
 go test ./...
 go test -race ./...
-```
-
-Store integration tests run when `TEST_DATABASE_URL` points at a disposable
-PostgreSQL database (the test setup drops the res-code tables and applies
-`migrations/0001_init.sql` directly):
-
-```bash
-TEST_DATABASE_URL='postgres://res_code:res_code@localhost:5432/res_code_test?sslmode=disable' \
-  go test ./internal/store
 ```
 
 Refresh the manifest golden file with:
