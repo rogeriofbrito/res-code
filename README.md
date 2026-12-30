@@ -80,12 +80,39 @@ single-replica PostgreSQL in a separate namespace, and runs the Liquibase migrat
 a `Job`. See the [chart README](charts/res-code/README.md) for required Litmus settings,
 image handling, and install/uninstall instructions.
 
+Create the namespace and store the Litmus token in a Secret (prefer this over passing
+credentials with `--set`):
+
 ```bash
-helm install res-code charts/res-code --namespace res-code --create-namespace \
-  --set litmus.endpoint='<graphql-url>' \
+kubectl create namespace res-code
+kubectl -n res-code create secret generic res-code-litmus \
+  --from-literal=LITMUS_ACCESS_TOKEN='<litmus-access-token>'
+```
+
+Then install the release:
+
+```bash
+helm install res-code charts/res-code \
+  --namespace res-code \
+  --set image.tag=0.1.0 \
+  --set litmus.endpoint='http://chaos-litmus-frontend-service.litmus.svc.cluster.local:9091/api/query' \
   --set litmus.projectID='<project-id>' \
   --set litmus.infraID='<infra-id>' \
-  --set litmus.accessToken='<token>'
+  --set litmus.existingSecret=res-code-litmus \
+  --set api.service.type=NodePort \
+  --set api.service.nodePort=30100
+```
+
+To update an existing release, run the same command with `helm upgrade` instead of
+`helm install`.
+
+With the `NodePort` service above, submit experiments to `http://<node-ip>:30100/experiments`:
+
+```bash
+curl -i http://<node-ip>:30100/experiments \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: busybox-pod-delete-1' \
+  --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 
 ## Experiment repository
