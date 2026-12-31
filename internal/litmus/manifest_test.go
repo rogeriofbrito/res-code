@@ -172,7 +172,7 @@ func TestRenderWithoutProbesOrDefinition(t *testing.T) {
 		Target: model.Target{
 			Namespace:     "payments",
 			Kind:          "StatefulSet",
-			LabelSelector: "app=payments",
+			LabelSelector: []model.LabelSelectorEntry{{Name: "app", Value: "payments"}},
 		},
 		Chaos: model.Chaos{
 			Experiment: "pod-cpu-hog",

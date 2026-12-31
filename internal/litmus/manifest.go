@@ -186,6 +186,11 @@ func (r *Renderer) renderData(exp *model.Experiment, experimentID string) (*rend
 	sort.Slice(labels, func(i, j int) bool { return labels[i].Key < labels[j].Key })
 
 	name := ResourceName(exp.Name, experimentID)
+	labelSelector := ""
+	if len(exp.Target.LabelSelector) > 0 {
+		entry := exp.Target.LabelSelector[0]
+		labelSelector = entry.Name + "=" + entry.Value
+	}
 	return &renderData{
 		ResourceName:   name,
 		NamePrefix:     name + "-",
@@ -195,7 +200,7 @@ func (r *Renderer) renderData(exp *model.Experiment, experimentID string) (*rend
 		ServiceAccount: r.serviceAccount,
 		Namespace:      exp.Target.Namespace,
 		Kind:           strings.ToLower(exp.Target.Kind),
-		LabelSelector:  exp.Target.LabelSelector,
+		LabelSelector:  labelSelector,
 		Experiment:     exp.Chaos.Experiment,
 		Env:            env,
 		Probes:         exp.Chaos.Probe,

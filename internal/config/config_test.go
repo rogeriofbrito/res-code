@@ -10,6 +10,7 @@ func setCommonEnv(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db?sslmode=disable")
 	t.Setenv("DB_MAX_CONNS", "10")
 	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("HEALTH_ADDR", ":8081")
 	t.Setenv("LOG_LEVEL", "info")
 	t.Setenv("SHUTDOWN_GRACE", "30s")
 	t.Setenv("LITMUS_ALLOWED_EXPERIMENTS", "pod-delete")
@@ -39,11 +40,24 @@ func TestLoadServerDoesNotRequireLitmusCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadServer: %v", err)
 	}
-	if cfg.DatabaseURL == "" || cfg.HTTPAddr != ":8080" {
+	if cfg.DatabaseURL == "" || cfg.HTTPAddr != ":8080" || cfg.HealthAddr != ":8081" {
 		t.Errorf("unexpected config: %+v", cfg)
 	}
 	if _, ok := cfg.LitmusAllowedExperiments["pod-delete"]; !ok {
 		t.Error("allowlist not loaded")
+	}
+}
+
+func TestHealthAddrOverride(t *testing.T) {
+	setCommonEnv(t)
+	t.Setenv("HEALTH_ADDR", ":9091")
+
+	cfg, err := LoadServer()
+	if err != nil {
+		t.Fatalf("LoadServer: %v", err)
+	}
+	if cfg.HealthAddr != ":9091" {
+		t.Errorf("HEALTH_ADDR = %q, want :9091", cfg.HealthAddr)
 	}
 }
 

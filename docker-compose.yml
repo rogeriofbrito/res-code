@@ -20,7 +20,9 @@ services:
     restart: unless-stopped
 
   migrations:
-    image: res-code-migrations:0.1.0
+    build:
+      context: .
+      dockerfile: Dockerfile.migrations
     container_name: res-code-liquibase
     depends_on:
       postgres:

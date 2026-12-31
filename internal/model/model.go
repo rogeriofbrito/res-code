@@ -20,10 +20,17 @@ type Experiment struct {
 
 // Target identifies the Kubernetes workload under test.
 type Target struct {
-	Namespace     string `json:"namespace"`
-	Kind          string `json:"kind"`
-	LabelSelector string `json:"label_selector"`
-	Container     string `json:"container"`
+	Namespace     string               `json:"namespace"`
+	Kind          string               `json:"kind"`
+	LabelSelector []LabelSelectorEntry `json:"labelSelector"`
+	Container     string               `json:"container"`
+}
+
+// LabelSelectorEntry is a Kubernetes label name/value pair used to select the
+// target workload. Only a single entry is accepted for now.
+type LabelSelectorEntry struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // Chaos describes the Litmus experiment to run.
@@ -169,6 +176,9 @@ func (e *ValidationError) Error() string {
 func (e *Experiment) ApplyDefaults() {
 	if e.Target.Kind == "" {
 		e.Target.Kind = "Deployment"
+	}
+	if e.Target.LabelSelector == nil {
+		e.Target.LabelSelector = []LabelSelectorEntry{}
 	}
 	if e.Chaos.Parameters == nil {
 		e.Chaos.Parameters = map[string]string{}

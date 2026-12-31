@@ -27,7 +27,6 @@ var (
 	dns1123SubdomainRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 	labelNameRe        = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
 	parameterKeyRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	selectorSetRe      = regexp.MustCompile(`^(\S+)\s+(in|notin)\s*\(([^)]*)\)$`)
 
 	probeTypes = map[string]struct{}{
 		"cmdProbe":  {},
@@ -69,11 +68,24 @@ func (e *Experiment) Validate(allowlist map[string]struct{}) error {
 	}
 	e.Target.Kind = kind
 
-	if e.Target.LabelSelector == "" {
-		return fieldError("target.label_selector", "is required")
+	if len(e.Target.LabelSelector) == 0 {
+		return fieldError("target.labelSelector", "is required")
 	}
-	if err := validateLabelSelector(e.Target.LabelSelector); err != nil {
-		return fieldError("target.label_selector", "%s", err)
+	if len(e.Target.LabelSelector) > 1 {
+		return fieldError("target.labelSelector", "must contain exactly one entry")
+	}
+	selector := e.Target.LabelSelector[0]
+	if selector.Name == "" {
+		return fieldError("target.labelSelector[0].name", "is required")
+	}
+	if !validLabelKey(selector.Name) {
+		return fieldError("target.labelSelector[0].name", "invalid label key %q", selector.Name)
+	}
+	if selector.Value == "" {
+		return fieldError("target.labelSelector[0].value", "is required")
+	}
+	if !validLabelValue(selector.Value) {
+		return fieldError("target.labelSelector[0].value", "invalid label value")
 	}
 	if utf8.RuneCountInString(e.Target.Container) > maxContainer {
 		return fieldError("target.container", "must be at most %d characters", maxContainer)
@@ -249,76 +261,6 @@ func validateDNS1123Label(field, value string) error {
 		return fieldError(field, "must be a valid DNS-1123 label")
 	}
 	return nil
-}
-
-func validateLabelSelector(selector string) error {
-	terms, err := splitSelector(selector)
-	if err != nil {
-		return err
-	}
-	for _, term := range terms {
-		term = strings.TrimSpace(term)
-		if term == "" {
-			return fmt.Errorf("contains an empty term")
-		}
-		if strings.HasPrefix(term, "!") {
-			if !validLabelKey(strings.TrimSpace(term[1:])) {
-				return fmt.Errorf("invalid key in %q", term)
-			}
-			continue
-		}
-		if m := selectorSetRe.FindStringSubmatch(term); m != nil {
-			if !validLabelKey(m[1]) || strings.TrimSpace(m[3]) == "" {
-				return fmt.Errorf("invalid requirement %q", term)
-			}
-			for _, v := range strings.Split(m[3], ",") {
-				if !validLabelValue(strings.TrimSpace(v)) {
-					return fmt.Errorf("invalid value in %q", term)
-				}
-			}
-			continue
-		}
-		matched := false
-		for _, op := range []string{"!=", "==", "="} {
-			if idx := strings.Index(term, op); idx >= 0 {
-				key, value := term[:idx], term[idx+len(op):]
-				if !validLabelKey(key) || !validLabelValue(value) {
-					return fmt.Errorf("invalid requirement %q", term)
-				}
-				matched = true
-				break
-			}
-		}
-		if !matched && !validLabelKey(term) {
-			return fmt.Errorf("invalid requirement %q", term)
-		}
-	}
-	return nil
-}
-
-func splitSelector(selector string) ([]string, error) {
-	var terms []string
-	depth, start := 0, 0
-	for i, r := range selector {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return nil, fmt.Errorf("unbalanced parentheses")
-			}
-		case ',':
-			if depth == 0 {
-				terms = append(terms, selector[start:i])
-				start = i + 1
-			}
-		}
-	}
-	if depth != 0 {
-		return nil, fmt.Errorf("unbalanced parentheses")
-	}
-	return append(terms, selector[start:]), nil
 }
 
 func validLabelKey(key string) bool {

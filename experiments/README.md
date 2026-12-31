@@ -18,7 +18,9 @@ description: Validates that busybox survives pod deletion
 target:
   namespace: busybox
   kind: deployment
-  label_selector: app=busybox
+  labelSelector:
+    - name: app
+      value: busybox
   container: busybox
 chaos:
   experiment: pod-delete

@@ -202,7 +202,7 @@ func TestBodyTooLarge(t *testing.T) {
 func TestValidationFailure(t *testing.T) {
 	body := []byte(`{
 		"name": "INVALID",
-		"target": {"namespace": "busybox", "label_selector": "app=busybox"},
+		"target": {"namespace": "busybox", "labelSelector": [{"name": "app", "value": "busybox"}]},
 		"chaos": {"experiment": "pod-delete", "duration": "60s"}
 	}`)
 	rec := do(t, testHandler(newFakeStore()), http.MethodPost, "/experiments", body, nil)

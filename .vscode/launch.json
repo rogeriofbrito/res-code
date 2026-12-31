@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "res-code: server (API)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/res-code",
+      "args": ["server"],
+      "envFile": "${workspaceFolder}/.env.local",
+      "cwd": "${workspaceFolder}",
+    },
+    {
+      "name": "res-code: conciliator (consumer)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/res-code",
+      "args": ["conciliator"],
+      "envFile": "${workspaceFolder}/.env.local",
+      "cwd": "${workspaceFolder}",
+    }
+  ],
+  "compounds": [
+    {
+      "name": "res-code: server + conciliator",
+      "configurations": [
+        "res-code: server (API)",
+        "res-code: conciliator (consumer)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

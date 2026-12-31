@@ -54,7 +54,7 @@ func TestApplyDefaults(t *testing.T) {
 	var experiment Experiment
 	body := []byte(`{
 		"name": "minimal",
-		"target": {"namespace": "default", "label_selector": "app=x"},
+		"target": {"namespace": "default", "labelSelector": [{"name": "app", "value": "x"}]},
 		"chaos": {"experiment": "pod-delete", "duration": "10s"}
 	}`)
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -97,9 +97,37 @@ func TestValidationErrors(t *testing.T) {
 			field:  "target.kind",
 		},
 		{
-			name:   "invalid selector",
-			mutate: func(e *Experiment) { e.Target.LabelSelector = "app in ()" },
-			field:  "target.label_selector",
+			name:   "missing selector",
+			mutate: func(e *Experiment) { e.Target.LabelSelector = nil },
+			field:  "target.labelSelector",
+		},
+		{
+			name: "multiple selectors",
+			mutate: func(e *Experiment) {
+				e.Target.LabelSelector = append(e.Target.LabelSelector,
+					LabelSelectorEntry{Name: "tier", Value: "frontend"})
+			},
+			field: "target.labelSelector",
+		},
+		{
+			name:   "missing selector name",
+			mutate: func(e *Experiment) { e.Target.LabelSelector[0].Name = "" },
+			field:  "target.labelSelector[0].name",
+		},
+		{
+			name:   "invalid selector name",
+			mutate: func(e *Experiment) { e.Target.LabelSelector[0].Name = "app in ()" },
+			field:  "target.labelSelector[0].name",
+		},
+		{
+			name:   "missing selector value",
+			mutate: func(e *Experiment) { e.Target.LabelSelector[0].Value = "" },
+			field:  "target.labelSelector[0].value",
+		},
+		{
+			name:   "invalid selector value",
+			mutate: func(e *Experiment) { e.Target.LabelSelector[0].Value = "busy box" },
+			field:  "target.labelSelector[0].value",
 		},
 		{
 			name:   "experiment not allowed",

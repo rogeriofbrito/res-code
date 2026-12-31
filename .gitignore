@@ -1,4 +1,6 @@
 .env*
 spec/spec-draft.md
-.vscode/
+.vscode/*
+!.vscode/launch.json
+!.vscode/extensions.json
 __debug_bin*
