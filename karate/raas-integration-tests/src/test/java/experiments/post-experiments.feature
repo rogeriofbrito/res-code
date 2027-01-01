@@ -7,13 +7,11 @@ Feature: POST /experiments
     * def UUID = Java.type('java.util.UUID')
     * def suffix = UUID.randomUUID().toString()
     * def experimentName = 'karate-' + suffix.substring(0, 8)
-    * def idempotencyKey = 'karate-' + suffix
     * def payload = read('classpath:experiments/payloads/pod-delete.json')
     * payload.name = experimentName
 
     Given path 'experiments'
     And header Content-Type = 'application/json'
-    And header Idempotency-Key = idempotencyKey
     And request payload
     When method post
     Then status 202
@@ -27,7 +25,6 @@ Feature: POST /experiments
     * match row.id == response.id
     * match row.name == experimentName
     * match row.status == 'RECONCILED'
-    * match row.idempotency_key == idempotencyKey
     * def storedSpec = JSON.parse(row.spec)
     * def expectedSpec = read('classpath:experiments/payloads/pod-delete.json')
     * expectedSpec.name = experimentName
@@ -50,7 +47,31 @@ Feature: POST /experiments
     * match env == { TOTAL_CHAOS_DURATION: '60', FORCE: 'false', PODS_AFFECTED_PERC: '100', TARGET_CONTAINER: 'busybox' }
     * match chaosEngine.spec.experiments[0].spec.probe == payload.chaos.probe
 
-  Scenario: replay an identical request
+  Scenario: identical requests create distinct experiments
+    * def UUID = Java.type('java.util.UUID')
+    * def suffix = UUID.randomUUID().toString()
+    * def experimentName = 'karate-' + suffix.substring(0, 8)
+    * def payload = read('classpath:experiments/payloads/pod-delete.json')
+    * payload.name = experimentName
+
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request payload
+    When method post
+    Then status 202
+    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
+    * def first = response
+
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request payload
+    When method post
+    Then status 202
+    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
+    * match response.id != first.id
+    * match response.status == 'PENDING'
+
+  Scenario: Idempotency-Key header is ignored
     * def UUID = Java.type('java.util.UUID')
     * def suffix = UUID.randomUUID().toString()
     * def experimentName = 'karate-' + suffix.substring(0, 8)
@@ -64,41 +85,19 @@ Feature: POST /experiments
     And request payload
     When method post
     Then status 202
-    * def original = response
-
-    Given path 'experiments'
-    And header Content-Type = 'application/json'
-    And header Idempotency-Key = idempotencyKey
-    And request payload
-    When method post
-    Then status 202
-    And match response == original
-    * def replayHeader = responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']
-    * assert replayHeader != null && replayHeader[0] == 'true'
-
-  Scenario: reject reuse of an idempotency key with a different payload
-    * def UUID = Java.type('java.util.UUID')
-    * def suffix = UUID.randomUUID().toString()
-    * def experimentName = 'karate-' + suffix.substring(0, 8)
-    * def idempotencyKey = 'karate-' + suffix
-    * def payload = read('classpath:experiments/payloads/pod-delete.json')
-    * payload.name = experimentName
-
-    Given path 'experiments'
-    And header Content-Type = 'application/json'
-    And header Idempotency-Key = idempotencyKey
-    And request payload
-    When method post
-    Then status 202
+    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
+    * def first = response
 
     * def changed = read('classpath:experiments/payloads/pod-delete.json')
     * changed.name = experimentName
-    * changed.description = 'Different payload for the same idempotency key'
+    * changed.description = 'Different payload sent with the same ignored header'
 
     Given path 'experiments'
     And header Content-Type = 'application/json'
     And header Idempotency-Key = idempotencyKey
     And request changed
     When method post
-    Then status 409
-    And match response == { error: 'idempotency key already used with a different payload' }
+    Then status 202
+    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
+    * match response.id != first.id
+    * match response.status == 'PENDING'

@@ -22,7 +22,7 @@ public final class ExperimentDatabase {
         try (Connection connection = config.connect();
              PreparedStatement statement = connection.prepareStatement(
                      "SELECT id::text AS id, name, status::text AS status, " +
-                             "idempotency_key, spec::text AS spec " +
+                             "spec::text AS spec " +
                              "FROM experiments WHERE id = ?::uuid")) {
             statement.setString(1, id);
             try (ResultSet resultSet = statement.executeQuery()) {
@@ -34,7 +34,6 @@ public final class ExperimentDatabase {
                 row.put("id", resultSet.getString("id"));
                 row.put("name", resultSet.getString("name"));
                 row.put("status", resultSet.getString("status"));
-                row.put("idempotency_key", resultSet.getString("idempotency_key"));
                 row.put("spec", resultSet.getString("spec"));
                 return row;
             }

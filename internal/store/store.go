@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,11 +23,6 @@ const (
 var (
 	// ErrNoClaimable is returned by Claim when no PENDING row is available.
 	ErrNoClaimable = errors.New("no claimable experiment")
-	// ErrDuplicateIdempotencyKey is returned by Insert when the unique
-	// idempotency key already exists.
-	ErrDuplicateIdempotencyKey = errors.New("idempotency key already exists")
-	// ErrNotFound is returned when a lookup finds no row.
-	ErrNotFound = errors.New("record not found")
 )
 
 // Store owns the PostgreSQL connection pool.
@@ -85,41 +79,16 @@ func (s *Store) Close() {
 }
 
 // Insert stores a new PENDING experiment and returns the persisted row.
-func (s *Store) Insert(ctx context.Context, id, name string, spec []byte, idempotencyKey *string) (Record, error) {
-	var key any
-	if idempotencyKey != nil {
-		key = *idempotencyKey
-	}
-
+func (s *Store) Insert(ctx context.Context, id, name string, spec []byte) (Record, error) {
 	var rec Record
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO experiments (id, idempotency_key, name, spec)
-		VALUES ($1::uuid, $2, $3, $4::jsonb)
+		INSERT INTO experiments (id, name, spec)
+		VALUES ($1::uuid, $2, $3::jsonb)
 		RETURNING id::text, name, status::text, created_at, spec`,
-		id, key, name, string(spec),
+		id, name, string(spec),
 	).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
 	if err != nil {
-		if isIdempotencyViolation(err) {
-			return Record{}, ErrDuplicateIdempotencyKey
-		}
 		return Record{}, fmt.Errorf("insert experiment: %w", err)
-	}
-	return rec, nil
-}
-
-// GetByIdempotencyKey returns the row that owns key.
-func (s *Store) GetByIdempotencyKey(ctx context.Context, key string) (Record, error) {
-	var rec Record
-	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, name, status::text, created_at, spec
-		FROM experiments
-		WHERE idempotency_key = $1`, key,
-	).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Record{}, ErrNotFound
-	}
-	if err != nil {
-		return Record{}, fmt.Errorf("get experiment by idempotency key: %w", err)
 	}
 	return rec, nil
 }
@@ -179,11 +148,4 @@ func Rollback(tx Tx) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = tx.Rollback(ctx)
-}
-
-func isIdempotencyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		pgErr.Code == "23505" &&
-		strings.Contains(pgErr.ConstraintName, "idempotency")
 }

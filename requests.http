@@ -6,12 +6,10 @@
 # The body is the canonical example kept in spec/examples/pod-delete/.
 POST {{baseUrl}}/experiments
 Content-Type: application/json
-Idempotency-Key: busybox-pod-delete-example
 
 < ./spec/examples/pod-delete/res-code-definition.json
 
 # Equivalent curl (run from the repository root):
 # curl -i http://localhost:8080/experiments \
 #   -H 'Content-Type: application/json' \
-#   -H 'Idempotency-Key: busybox-pod-delete-example' \
 #   --data-binary @spec/examples/pod-delete/res-code-definition.json

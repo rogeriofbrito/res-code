@@ -48,7 +48,6 @@ Submit the example experiment:
 ```bash
 curl -i http://localhost:8080/experiments \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: busybox-pod-delete-1' \
   --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 
@@ -56,7 +55,8 @@ curl -i http://localhost:8080/experiments \
 
 Schema migrations are owned by [Liquibase](https://www.liquibase.org/):
 
-- `migrations/changelog.yaml` and `migrations/0001_init.sql` are the changelog.
+- `migrations/changelog.yaml`, `migrations/0001_init.sql`, and
+  `migrations/0002_drop_idempotency_key.sql` are the changelog.
 - `Dockerfile.migrations` builds the `res-code-migrations` image (Liquibase 4.31 with the
   changelog baked in).
 - `docker compose up` builds that image and runs the `migrations` service after PostgreSQL
@@ -70,7 +70,7 @@ recording itself as `MARK_RAN` when `experiments` already exists.
 For Kubernetes, build the migration image with:
 
 ```bash
-docker build -f Dockerfile.migrations -t res-code-migrations:0.1.0 .
+docker build -f Dockerfile.migrations -t res-code-migrations:0.1.1 .
 ```
 
 ## Kubernetes
@@ -94,7 +94,7 @@ Then install the release:
 ```bash
 helm install res-code charts/res-code \
   --namespace res-code \
-  --set image.tag=0.1.0 \
+  --set image.tag=0.1.1 \
   --set litmus.endpoint='http://chaos-litmus-frontend-service.litmus.svc.cluster.local:9091/api/query' \
   --set litmus.projectID='<project-id>' \
   --set litmus.infraID='<infra-id>' \
@@ -111,7 +111,6 @@ With the `NodePort` service above, submit experiments to `http://<node-ip>:30100
 ```bash
 curl -i http://<node-ip>:30100/experiments \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: busybox-pod-delete-1' \
   --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 

@@ -11,3 +11,15 @@ databaseChangeLog:
         - sqlFile:
             path: 0001_init.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 0002-drop-idempotency-key
+      author: res-code
+      preConditions:
+        - onFail: MARK_RAN
+        - columnExists:
+            tableName: experiments
+            columnName: idempotency_key
+      changes:
+        - sqlFile:
+            path: 0002_drop_idempotency_key.sql
+            relativeToChangelogFile: true

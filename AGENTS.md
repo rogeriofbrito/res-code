@@ -23,7 +23,7 @@ files when the request model or manifest changes.
 | Path | Purpose |
 |---|---|
 | `cmd/res-code/` | Entrypoint and subcommands (`server`, `conciliator`) |
-| `internal/api/` | HTTP handler, strict decoding, responses, idempotency |
+| `internal/api/` | HTTP handler, strict decoding, responses |
 | `internal/model/` | Request model, defaults, validation |
 | `internal/store/` | PostgreSQL access and claim query |
 | `internal/reconcile/` | Conciliator loop and state transitions |
@@ -143,7 +143,6 @@ Submit the canonical example:
 ```bash
 curl -i http://localhost:8080/experiments \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: busybox-pod-delete-1' \
   --data-binary @spec/examples/pod-delete/res-code-definition.json
 ```
 
@@ -284,8 +283,7 @@ debugmcp.
   CTE/UPDATE statements, or intermediate claim updates.
 - **State machine:** `PENDING` → `RECONCILED` or `FAILED`; both terminal. Failed
   experiments are not retried automatically (at-least-once, not exactly-once).
-- **Idempotency:** same `Idempotency-Key` + canonically equal spec returns the original
-  record with `202` and `Idempotent-Replayed: true`; different spec returns `409`.
+  Each accepted `POST /experiments` inserts a new row; retries can create duplicates.
 - **HTTP contract:** strict JSON decoding rejects unknown fields; 1 MiB body limit; status
   codes and error bodies per spec §4.3.
 - **Configuration:** environment variables only, validated at startup (spec §7).
@@ -298,8 +296,9 @@ debugmcp.
   them from `migrations/changelog.yaml`. Bump the migration image tag whenever the
   changelog changes; the Helm Job only reruns for a new image tag.
 - **Experiment workflow:** adding YAML files under `experiments/` on `main` triggers
-  `.github/workflows/apply-experiments.yaml`, which converts YAML to JSON and submits with
-  a deterministic idempotency key. Existing files modified later are not resubmitted.
+  `.github/workflows/apply-experiments.yaml`, which converts YAML to JSON and submits it.
+  Existing files modified later are not resubmitted. Re-running the workflow for an
+  already submitted file creates another experiment.
 
 ## Security rules
 

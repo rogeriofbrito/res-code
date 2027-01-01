@@ -13,7 +13,6 @@ API:
 Submit an experiment:
   curl -i http://localhost:8080/experiments \
     -H 'Content-Type: application/json' \
-    -H 'Idempotency-Key: example-1' \
     --data-binary @spec/examples/pod-delete/res-code-definition.json
 
 Conciliator logs:

@@ -12,7 +12,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,51 +21,24 @@ import (
 )
 
 type fakeStore struct {
-	mu        sync.Mutex
-	byKey     map[string]store.Record
 	insertErr error
-	getErr    error
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{byKey: make(map[string]store.Record)}
+	return &fakeStore{}
 }
 
-func (f *fakeStore) Insert(_ context.Context, id, name string, spec []byte, key *string) (store.Record, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+func (f *fakeStore) Insert(_ context.Context, id, name string, spec []byte) (store.Record, error) {
 	if f.insertErr != nil {
 		return store.Record{}, f.insertErr
 	}
-	if key != nil {
-		if _, exists := f.byKey[*key]; exists {
-			return store.Record{}, store.ErrDuplicateIdempotencyKey
-		}
-	}
-	record := store.Record{
+	return store.Record{
 		ID:        id,
 		Name:      name,
 		Status:    store.StatusPending,
 		CreatedAt: time.Now().UTC(),
 		Spec:      append([]byte(nil), spec...),
-	}
-	if key != nil {
-		f.byKey[*key] = record
-	}
-	return record, nil
-}
-
-func (f *fakeStore) GetByIdempotencyKey(_ context.Context, key string) (store.Record, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.getErr != nil {
-		return store.Record{}, f.getErr
-	}
-	record, ok := f.byKey[key]
-	if !ok {
-		return store.Record{}, store.ErrNotFound
-	}
-	return record, nil
+	}, nil
 }
 
 func testHandler(st Store) *Handler {
@@ -215,64 +187,6 @@ func TestValidationFailure(t *testing.T) {
 	}
 	if response["error"] == "" {
 		t.Error("expected an error message")
-	}
-}
-
-func TestIdempotencyReplay(t *testing.T) {
-	handler := testHandler(newFakeStore())
-	headers := map[string]string{"Idempotency-Key": "key-1"}
-
-	first := do(t, handler, http.MethodPost, "/experiments", exampleBody(t), headers)
-	if first.Code != http.StatusAccepted {
-		t.Fatalf("first status = %d", first.Code)
-	}
-	second := do(t, handler, http.MethodPost, "/experiments", exampleBody(t), headers)
-	if second.Code != http.StatusAccepted {
-		t.Fatalf("second status = %d, body = %s", second.Code, second.Body.String())
-	}
-	if second.Header().Get("Idempotent-Replayed") != "true" {
-		t.Error("missing Idempotent-Replayed header")
-	}
-
-	firstID := decodeBody(t, first)["id"]
-	secondID := decodeBody(t, second)["id"]
-	if firstID != secondID {
-		t.Errorf("ids differ: %v vs %v", firstID, secondID)
-	}
-}
-
-func TestIdempotencyConflict(t *testing.T) {
-	handler := testHandler(newFakeStore())
-	headers := map[string]string{"Idempotency-Key": "key-1"}
-
-	if rec := do(t, handler, http.MethodPost, "/experiments", exampleBody(t), headers); rec.Code != http.StatusAccepted {
-		t.Fatalf("first status = %d", rec.Code)
-	}
-
-	var experiment map[string]any
-	if err := json.Unmarshal(exampleBody(t), &experiment); err != nil {
-		t.Fatalf("decode example: %v", err)
-	}
-	experiment["name"] = "different-name"
-	changed, _ := json.Marshal(experiment)
-
-	rec := do(t, handler, http.MethodPost, "/experiments", changed, headers)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if got := decodeBody(t, rec)["error"]; got != "idempotency key already used with a different payload" {
-		t.Errorf("error = %v", got)
-	}
-}
-
-func TestIdempotencyKeyValidation(t *testing.T) {
-	rec := do(t, testHandler(newFakeStore()), http.MethodPost, "/experiments", exampleBody(t),
-		map[string]string{"Idempotency-Key": strings.Repeat("x", 129)})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	if got := decodeBody(t, rec)["field"]; got != "Idempotency-Key" {
-		t.Errorf("field = %v", got)
 	}
 }
 

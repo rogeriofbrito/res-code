@@ -67,6 +67,6 @@ Repository variables:
 | `TAILSCALE_TAGS` | Optional, comma-separated tags for the ephemeral CI node; defaults to `tag:ci` |
 
 The workflow authenticates as an ephemeral Tailscale node, converts each added
-file with `yq`, and calls the API with a deterministic idempotency key derived
-from the YAML file content. Re-running a workflow for the same file content
-replays the original request instead of creating a duplicate experiment.
+file with `yq`, and submits it to the API. Existing files modified later are not
+resubmitted. Re-running the workflow for a file that was already submitted creates
+another experiment.

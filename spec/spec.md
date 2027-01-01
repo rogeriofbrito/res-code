@@ -79,7 +79,6 @@ spec/                    this specification
 ```
 POST /experiments
 Content-Type: application/json
-Idempotency-Key: <optional>
 ```
 
 `GET /healthz` is the health check route. Request bodies to `POST /experiments` are limited to **1 MiB**.
@@ -174,21 +173,12 @@ are validated structurally and rendered verbatim.
 |---|---|---|
 | `202 Accepted` | Row inserted | `{"id":"<uuid>","status":"PENDING","created_at":"<rfc3339>"}` |
 | `400 Bad Request` | Malformed JSON, unknown field, or validation failure | `{"error":"<message>","field":"<path, when applicable>"}` |
-| `409 Conflict` | `Idempotency-Key` reused with a different payload | `{"error":"idempotency key already used with a different payload"}` |
 | `413 Content Too Large` | Body > 1 MiB | `{"error":"request body exceeds 1 MiB"}` |
 | `415 Unsupported Media Type` | `Content-Type` is not `application/json` | `{"error":"content type must be application/json"}` |
 | `503 Service Unavailable` | PostgreSQL unavailable | `{"error":"storage unavailable"}` |
 | `500 Internal Server Error` | Unexpected failure | `{"error":"internal error"}` |
 
-### 4.4 Idempotency
-
-- `Idempotency-Key` is optional, 1–128 printable ASCII characters.
-- Stored in a nullable unique column (PostgreSQL allows multiple `NULL` values).
-- Same key + canonically equal spec → return the original record with `202` and header
-  `Idempotent-Replayed: true`.
-- Same key + different spec → `409`.
-
-### 4.5 HTTP server settings
+### 4.4 HTTP server settings
 
 - Read header timeout 5s, read timeout 10s, write timeout 10s, idle timeout 60s.
 - Graceful shutdown on `SIGTERM`/`SIGINT` with configurable grace period (default 30s).
@@ -202,7 +192,6 @@ CREATE TYPE experiment_status AS ENUM ('PENDING', 'RECONCILED', 'FAILED');
 
 CREATE TABLE experiments (
     id              UUID PRIMARY KEY,
-    idempotency_key TEXT UNIQUE,
     name            TEXT NOT NULL,
     spec            JSONB NOT NULL,
     status          experiment_status NOT NULL DEFAULT 'PENDING',
@@ -583,7 +572,7 @@ Rules:
   golden files; adapter error handling table.
 - **Integration (PostgreSQL):** while one worker holds a row inside an open
   transaction, a concurrent worker skips it and claims the next row; rollback leaves
-  the row `PENDING`; success and failure outcomes are committed; idempotency.
+  the row `PENDING`; success and failure outcomes are committed.
 - **Litmus adapter:** fake GraphQL server (`httptest`) asserting the outgoing request
   matches the reference in `spec/examples/pod-delete/litmus-request.sh`, covering
   success (2xx without GraphQL `errors`), 5xx, 429, timeout, auth error with refresh,
