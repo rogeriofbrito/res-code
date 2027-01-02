@@ -3,6 +3,7 @@ module github.com/rogeriofbrito/res-code
 go 1.26.1
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gopkg.in/yaml.v3 v3.0.1
 )

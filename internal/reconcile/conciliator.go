@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/rogeriofbrito/res-code/internal/litmus"
 	"github.com/rogeriofbrito/res-code/internal/model"
 	"github.com/rogeriofbrito/res-code/internal/store"
@@ -139,19 +141,50 @@ func (c *Conciliator) handle(ctx context.Context, row *store.Claimed) error {
 		return fmt.Errorf("decode stored experiment: %w", err)
 	}
 
+	delay, hasDelay, err := model.ReconcileDelay(experiment.Labels)
+	if err != nil {
+		return fmt.Errorf("reconcile delay: %w", err)
+	}
+	if hasDelay {
+		if delay >= c.reconcileTimeout {
+			return fmt.Errorf("reconcile delay %s does not fit in RECONCILE_TIMEOUT %s", delay, c.reconcileTimeout)
+		}
+		if !sleep(ctx, delay) {
+			return ctx.Err()
+		}
+	}
+
+	name := litmus.ResourceName(experiment.Name)
+	// The manifest label res-code.io/experiment-id stays the row id. The id
+	// sent to Litmus is a separate experiment id.
 	manifest, err := c.renderer.Render(&experiment, row.ID)
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}
 	// The rendered manifest is never persisted (spec §6.2); debug logging is
 	// the only copy kept.
-	c.log.DebugContext(ctx, "manifest.rendered", "experiment_id", row.ID, "manifest", manifest)
+	litmusID, found, err := c.client.FindExperimentByName(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find Litmus experiment: %w", err)
+	}
+	if !found {
+		// A deleted Litmus experiment keeps its old id and saveChaosExperiment
+		// fails if that id is reused. Create with a new id instead.
+		litmusID = uuid.NewString()
+	}
+	// The rendered manifest is never persisted (spec §6.2); debug logging is
+	// the only copy kept. litmus_experiment_id is the id sent to Litmus, which
+	// is not the row id.
+	c.log.DebugContext(ctx, "manifest.rendered",
+		"experiment_id", row.ID,
+		"litmus_experiment_id", litmusID,
+		"manifest", manifest)
 
 	return c.client.SaveChaosExperiment(ctx, litmus.SaveRequest{
-		ID: row.ID,
+		ID: litmusID,
 		// Litmus requires request.name to match the manifest's
-		// metadata.name, which is the derived resource name.
-		Name:        litmus.ResourceName(experiment.Name, row.ID),
+		// metadata.name, which is the experiment name with no id suffix.
+		Name:        name,
 		Description: experiment.Description,
 		Tags:        tags(experiment.Labels),
 		Manifest:    manifest,
@@ -176,6 +209,9 @@ func (c *Conciliator) setInflight(cancel context.CancelFunc) {
 func tags(labels map[string]string) []string {
 	result := make([]string, 0, len(labels))
 	for key, value := range labels {
+		if key == model.ReconcileDelayLabel {
+			continue
+		}
 		result = append(result, key+"="+value)
 	}
 	sort.Strings(result)

@@ -270,3 +270,76 @@ func TestTimeoutFailure(t *testing.T) {
 		t.Errorf("severity = %v", failure.Severity())
 	}
 }
+
+func TestFindExperimentByName(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    int
+		body      string
+		wantID    string
+		wantFound bool
+		wantKind  FailureKind
+	}{
+		{
+			name:      "exact name",
+			status:    http.StatusOK,
+			body:      `{"data":{"listExperiment":{"experiments":[{"experimentID":"litmus-id","name":"busybox-pod-delete"},{"experimentID":"other","name":"busybox-pod-delete-extra"}]}}}`,
+			wantID:    "litmus-id",
+			wantFound: true,
+		},
+		{
+			name:      "absent",
+			status:    http.StatusOK,
+			body:      `{"data":{"listExperiment":{"experiments":[]}}}`,
+			wantFound: false,
+		},
+		{
+			name:     "duplicate name",
+			status:   http.StatusOK,
+			body:     `{"data":{"listExperiment":{"experiments":[{"experimentID":"a","name":"busybox-pod-delete"},{"experimentID":"b","name":"busybox-pod-delete"}]}}}`,
+			wantKind: KindInternal,
+		},
+		{
+			name:     "http error",
+			status:   http.StatusInternalServerError,
+			body:     "boom",
+			wantKind: KindHTTP,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sawFilter bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request: %v", err)
+				}
+				if strings.Contains(string(body), `"experimentName":"^busybox-pod-delete$"`) {
+					sawFilter = true
+				}
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+
+			id, found, err := testClient(server.URL).FindExperimentByName(context.Background(), "busybox-pod-delete")
+			if tt.wantKind != "" {
+				var failure *Failure
+				if !errors.As(err, &failure) || failure.Kind != tt.wantKind {
+					t.Fatalf("error = %v, want kind %s", err, tt.wantKind)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("FindExperimentByName: %v", err)
+			}
+			if found != tt.wantFound || id != tt.wantID {
+				t.Errorf("id=%q found=%v, want id=%q found=%v", id, found, tt.wantID, tt.wantFound)
+			}
+			if !sawFilter {
+				t.Error("listExperiment filter was not anchored to the exact name")
+			}
+		})
+	}
+}

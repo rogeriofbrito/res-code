@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,11 +23,10 @@ const (
 var (
 	// ErrNoClaimable is returned by Claim when no PENDING row is available.
 	ErrNoClaimable = errors.New("no claimable experiment")
-	// ErrDuplicateIdempotencyKey is returned by Insert when the unique
-	// idempotency key already exists.
-	ErrDuplicateIdempotencyKey = errors.New("idempotency key already exists")
-	// ErrNotFound is returned when a lookup finds no row.
-	ErrNotFound = errors.New("record not found")
+	// ErrPending is returned by Save when the named row is still PENDING.
+	ErrPending = errors.New("experiment is pending")
+	// ErrLocked is returned by Save when the named row cannot be locked immediately.
+	ErrLocked = errors.New("experiment is locked")
 )
 
 // Store owns the PostgreSQL connection pool.
@@ -84,44 +82,123 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Insert stores a new PENDING experiment and returns the persisted row.
-func (s *Store) Insert(ctx context.Context, id, name string, spec []byte, idempotencyKey *string) (Record, error) {
-	var key any
-	if idempotencyKey != nil {
-		key = *idempotencyKey
-	}
-
-	var rec Record
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO experiments (id, idempotency_key, name, spec)
-		VALUES ($1::uuid, $2, $3, $4::jsonb)
-		RETURNING id::text, name, status::text, created_at, spec`,
-		id, key, name, string(spec),
-	).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
+// Save inserts a PENDING experiment or updates the terminal row with the same
+// name. The transaction is short and does not span the Litmus call. id is used
+// only when inserting. A PENDING row returns ErrPending without being changed.
+// A row that cannot be locked immediately returns ErrLocked.
+func (s *Store) Save(ctx context.Context, id, name string, spec []byte) (Record, error) {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		if isIdempotencyViolation(err) {
-			return Record{}, ErrDuplicateIdempotencyKey
-		}
-		return Record{}, fmt.Errorf("insert experiment: %w", err)
+		return Record{}, fmt.Errorf("begin transaction: %w", err)
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			Rollback(tx)
+		}
+	}()
+
+	rec, err := s.saveInTx(ctx, tx, id, name, spec)
+	if err != nil {
+		return Record{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Record{}, fmt.Errorf("commit experiment: %w", err)
+	}
+	committed = true
 	return rec, nil
 }
 
-// GetByIdempotencyKey returns the row that owns key.
-func (s *Store) GetByIdempotencyKey(ctx context.Context, key string) (Record, error) {
+func (s *Store) saveInTx(ctx context.Context, tx pgx.Tx, id, name string, spec []byte) (Record, error) {
+	rec, err := lockByName(ctx, tx, name)
+	switch {
+	case err == nil:
+	case errors.Is(err, pgx.ErrNoRows):
+		if _, err := tx.Exec(ctx, "SAVEPOINT insert_experiment"); err != nil {
+			return Record{}, fmt.Errorf("savepoint: %w", err)
+		}
+		rec, err = insertExperiment(ctx, tx, id, name, spec)
+		if err == nil {
+			return rec, nil
+		}
+		if !isUniqueViolation(err) {
+			return Record{}, fmt.Errorf("insert experiment: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT insert_experiment"); err != nil {
+			return Record{}, fmt.Errorf("rollback savepoint: %w", err)
+		}
+		rec, err = lockByName(ctx, tx, name)
+		if err != nil {
+			return Record{}, lockOrWrap(err)
+		}
+	default:
+		return Record{}, lockOrWrap(err)
+	}
+
+	if rec.Status == StatusPending {
+		return Record{}, ErrPending
+	}
+	updated, err := updateExperiment(ctx, tx, rec.ID, name, spec)
+	if err != nil {
+		return Record{}, fmt.Errorf("update experiment: %w", err)
+	}
+	return updated, nil
+}
+
+func lockByName(ctx context.Context, tx pgx.Tx, name string) (Record, error) {
 	var rec Record
-	err := s.pool.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT id::text, name, status::text, created_at, spec
 		FROM experiments
-		WHERE idempotency_key = $1`, key,
+		WHERE name = $1
+		FOR UPDATE NOWAIT`, name).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
+	return rec, err
+}
+
+func insertExperiment(ctx context.Context, tx pgx.Tx, id, name string, spec []byte) (Record, error) {
+	var rec Record
+	err := tx.QueryRow(ctx, `
+		INSERT INTO experiments (id, name, spec)
+		VALUES ($1::uuid, $2, $3::jsonb)
+		RETURNING id::text, name, status::text, created_at, spec`,
+		id, name, string(spec),
 	).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
+	return rec, err
+}
+
+func updateExperiment(ctx context.Context, tx pgx.Tx, id, name string, spec []byte) (Record, error) {
+	var rec Record
+	err := tx.QueryRow(ctx, `
+		UPDATE experiments
+		SET name = $2,
+		    spec = $3::jsonb,
+		    status = 'PENDING',
+		    updated_at = now()
+		WHERE id = $1::uuid
+		RETURNING id::text, name, status::text, created_at, spec`,
+		id, name, string(spec),
+	).Scan(&rec.ID, &rec.Name, &rec.Status, &rec.CreatedAt, &rec.Spec)
+	return rec, err
+}
+
+func lockOrWrap(err error) error {
+	if isLockNotAvailable(err) {
+		return ErrLocked
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Record{}, ErrNotFound
+		return fmt.Errorf("lock experiment: row disappeared after unique violation")
 	}
-	if err != nil {
-		return Record{}, fmt.Errorf("get experiment by idempotency key: %w", err)
-	}
-	return rec, nil
+	return fmt.Errorf("lock experiment: %w", err)
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func isLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
 }
 
 // Claim starts a transaction and locks the oldest PENDING row with
@@ -179,11 +256,4 @@ func Rollback(tx Tx) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = tx.Rollback(ctx)
-}
-
-func isIdempotencyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		pgErr.Code == "23505" &&
-		strings.Contains(pgErr.ConstraintName, "idempotency")
 }

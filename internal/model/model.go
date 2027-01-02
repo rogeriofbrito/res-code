@@ -192,7 +192,7 @@ func (e *Experiment) ApplyDefaults() {
 }
 
 // CanonicalJSON returns the normalized, deterministic JSON encoding used for
-// storage and idempotency comparison.
+// storage.
 func (e *Experiment) CanonicalJSON() ([]byte, error) {
 	return json.Marshal(e)
 }

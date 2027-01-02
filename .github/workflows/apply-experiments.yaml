@@ -90,13 +90,11 @@ jobs:
             [ -z "$file" ] && continue
             json="$(mktemp --suffix=.json)"
             yq -o=json '.' "$file" > "$json"
-            key="gha-$(sha256sum "$file" | cut -d' ' -f1)"
-            echo "Submitting ${file} (Idempotency-Key: ${key})"
+            echo "Submitting ${file}"
             curl --fail-with-body -sS \
               --retry 3 --retry-delay 2 --retry-connrefused \
               -X POST "$EXPERIMENTS_URL" \
               -H 'Content-Type: application/json' \
-              -H "Idempotency-Key: ${key}" \
               --data-binary @"$json"
             echo
           done < /tmp/experiment-files.txt

@@ -133,25 +133,18 @@ func (r *Renderer) Render(exp *model.Experiment, experimentID string) (string, e
 	return string(encoded), nil
 }
 
-// ResourceName derives the deterministic resource name from the request name
-// and experiment UUID (spec §6.2).
-func ResourceName(name, id string) string {
+// ResourceName is the Litmus experiment name (spec §6.2). It is the DNS-1123
+// form of the request name, truncated to 63 characters, with no id suffix.
+func ResourceName(name string) string {
 	base := sanitizeDNS1123(name)
-	const maxBase = 63 - 1 - 8
-	if len(base) > maxBase {
-		base = strings.Trim(base[:maxBase], "-.")
+	const maxLen = 63
+	if len(base) > maxLen {
+		base = strings.Trim(base[:maxLen], "-.")
 	}
 	if base == "" {
 		base = "experiment"
 	}
-	suffix := strings.ReplaceAll(id, "-", "")
-	if len(suffix) > 8 {
-		suffix = suffix[:8]
-	}
-	if suffix == "" {
-		suffix = "00000000"
-	}
-	return base + "-" + suffix
+	return base
 }
 
 func (r *Renderer) renderData(exp *model.Experiment, experimentID string) (*renderData, error) {
@@ -181,11 +174,14 @@ func (r *Renderer) renderData(exp *model.Experiment, experimentID string) (*rend
 
 	labels := make([]label, 0, len(exp.Labels))
 	for key, value := range exp.Labels {
+		if key == model.ReconcileDelayLabel {
+			continue
+		}
 		labels = append(labels, label{Key: key, Value: value})
 	}
 	sort.Slice(labels, func(i, j int) bool { return labels[i].Key < labels[j].Key })
 
-	name := ResourceName(exp.Name, experimentID)
+	name := ResourceName(exp.Name)
 	labelSelector := ""
 	if len(exp.Target.LabelSelector) > 0 {
 		entry := exp.Target.LabelSelector[0]

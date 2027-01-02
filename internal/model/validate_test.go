@@ -40,6 +40,18 @@ func podDeleteAllowlist() map[string]struct{} {
 	return map[string]struct{}{"pod-delete": {}}
 }
 
+func TestReconcileDelayLabelAccepted(t *testing.T) {
+	experiment := cloneExperiment(t, exampleExperiment(t))
+	experiment.Labels[ReconcileDelayLabel] = "8s"
+	if err := experiment.Validate(podDeleteAllowlist()); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	delay, ok, err := ReconcileDelay(experiment.Labels)
+	if err != nil || !ok || delay.String() != "8s" {
+		t.Fatalf("delay = %s, ok = %v, err = %v", delay, ok, err)
+	}
+}
+
 func TestExampleIsValid(t *testing.T) {
 	experiment := exampleExperiment(t)
 	if err := experiment.Validate(podDeleteAllowlist()); err != nil {
@@ -188,6 +200,16 @@ func TestValidationErrors(t *testing.T) {
 			name:   "reserved label prefix",
 			mutate: func(e *Experiment) { e.Labels["res-code.io/team"] = "payments" },
 			field:  "labels.res-code.io/team",
+		},
+		{
+			name:   "reconcile delay too long",
+			mutate: func(e *Experiment) { e.Labels[ReconcileDelayLabel] = "11s" },
+			field:  "labels." + ReconcileDelayLabel,
+		},
+		{
+			name:   "reconcile delay not a duration",
+			mutate: func(e *Experiment) { e.Labels[ReconcileDelayLabel] = "soon" },
+			field:  "labels." + ReconcileDelayLabel,
 		},
 		{
 			name:   "invalid label value",

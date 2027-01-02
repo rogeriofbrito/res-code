@@ -10,6 +10,11 @@ to JSON and submits it to the API.
 Only YAML files added by the push since the previous `main` commit are
 submitted. Modifications to existing files are ignored.
 
+`name` is the identity of one experiment. A later submission of an existing
+name updates that experiment instead of creating another one. `pod-delete.yaml`,
+`pod-delete-2.yaml`, and `pod-delete-3.yaml` all use `busybox-pod-delete`, so
+they are the same experiment if submitted again.
+
 ## Example
 
 ```yaml
@@ -67,6 +72,6 @@ Repository variables:
 | `TAILSCALE_TAGS` | Optional, comma-separated tags for the ephemeral CI node; defaults to `tag:ci` |
 
 The workflow authenticates as an ephemeral Tailscale node, converts each added
-file with `yq`, and calls the API with a deterministic idempotency key derived
-from the YAML file content. Re-running a workflow for the same file content
-replays the original request instead of creating a duplicate experiment.
+file with `yq`, and submits it to the API. Existing files modified later are not
+resubmitted. Re-running the workflow for a file that was already submitted creates
+another experiment.

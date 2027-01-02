@@ -3,7 +3,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -27,8 +26,7 @@ const maxBodyBytes = 1 << 20
 
 // Store is the persistence subset used by the HTTP handler.
 type Store interface {
-	Insert(ctx context.Context, id, name string, spec []byte, idempotencyKey *string) (store.Record, error)
-	GetByIdempotencyKey(ctx context.Context, key string) (store.Record, error)
+	Save(ctx context.Context, id, name string, spec []byte) (store.Record, error)
 }
 
 // Handler serves POST /experiments.
@@ -56,17 +54,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, requestID, http.StatusUnsupportedMediaType,
 			"content type must be application/json", "")
 		return
-	}
-
-	var idempotencyKey *string
-	if value := r.Header.Get("Idempotency-Key"); value != "" {
-		if !validIdempotencyKey(value) {
-			h.reject(w, r, requestID, http.StatusBadRequest,
-				"Idempotency-Key must be 1-128 printable ASCII characters", "Idempotency-Key")
-			return
-		}
-		key := value
-		idempotencyKey = &key
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
@@ -107,15 +94,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record, err := h.store.Insert(r.Context(), id, experiment.Name, spec, idempotencyKey)
+	record, err := h.store.Save(r.Context(), id, experiment.Name, spec)
 	switch {
 	case err == nil:
 		h.log.InfoContext(r.Context(), "request.received",
 			"request_id", requestID, "experiment_id", record.ID)
-		writeRecord(w, record, false)
+		writeRecord(w, record)
 		return
-	case errors.Is(err, store.ErrDuplicateIdempotencyKey):
-		h.replay(w, r, requestID, spec, idempotencyKey)
+	case errors.Is(err, store.ErrPending):
+		h.reject(w, r, requestID, http.StatusConflict, "experiment is pending", "name")
+		return
+	case errors.Is(err, store.ErrLocked):
+		h.reject(w, r, requestID, http.StatusLocked, "experiment is locked", "name")
 		return
 	case isStorageUnavailable(err):
 		h.log.ErrorContext(r.Context(), "request.rejected",
@@ -126,46 +116,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, requestID, err)
 		return
 	}
-}
-
-// replay handles a duplicate Idempotency-Key: identical specs return the
-// original record, different specs conflict (spec §4.4).
-func (h *Handler) replay(w http.ResponseWriter, r *http.Request, requestID string, spec []byte, key *string) {
-	existing, err := h.store.GetByIdempotencyKey(r.Context(), *key)
-	if errors.Is(err, store.ErrNotFound) {
-		h.internal(w, r, requestID, errors.New("idempotency key disappeared after unique violation"))
-		return
-	}
-	if err != nil {
-		if isStorageUnavailable(err) {
-			writeError(w, http.StatusServiceUnavailable, "storage unavailable", "")
-			return
-		}
-		h.internal(w, r, requestID, err)
-		return
-	}
-
-	var stored model.Experiment
-	if err := json.Unmarshal(existing.Spec, &stored); err != nil {
-		h.internal(w, r, requestID, fmt.Errorf("decode stored experiment: %w", err))
-		return
-	}
-	stored.ApplyDefaults()
-	storedSpec, err := stored.CanonicalJSON()
-	if err != nil {
-		h.internal(w, r, requestID, fmt.Errorf("encode stored experiment: %w", err))
-		return
-	}
-
-	if !bytes.Equal(storedSpec, spec) {
-		h.reject(w, r, requestID, http.StatusConflict,
-			"idempotency key already used with a different payload", "")
-		return
-	}
-
-	h.log.InfoContext(r.Context(), "request.received",
-		"request_id", requestID, "experiment_id", existing.ID, "replayed", true)
-	writeRecord(w, existing, true)
 }
 
 func (h *Handler) rejectDecode(w http.ResponseWriter, r *http.Request, requestID string, err error) {
@@ -199,10 +149,7 @@ func (h *Handler) internal(w http.ResponseWriter, r *http.Request, requestID str
 	writeError(w, http.StatusInternalServerError, "internal error", "")
 }
 
-func writeRecord(w http.ResponseWriter, record store.Record, replayed bool) {
-	if replayed {
-		w.Header().Set("Idempotent-Replayed", "true")
-	}
+func writeRecord(w http.ResponseWriter, record store.Record) {
 	writeJSON(w, http.StatusAccepted, map[string]string{
 		"id":         record.ID,
 		"status":     record.Status,
@@ -223,18 +170,6 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
-}
-
-func validIdempotencyKey(value string) bool {
-	if len(value) < 1 || len(value) > 128 {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		if value[i] < 0x20 || value[i] > 0x7e {
-			return false
-		}
-	}
-	return true
 }
 
 // isStorageUnavailable maps connection and server-side resource errors to 503.

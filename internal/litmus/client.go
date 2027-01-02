@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,12 @@ import (
 
 const saveExperimentQuery = `mutation saveChaosExperiment($projectID: ID!, $request: SaveChaosExperimentRequest!) {
   saveChaosExperiment(request: $request, projectID: $projectID)
+}`
+
+const listExperimentQuery = `query listExperiment($projectID: ID!, $request: ListExperimentRequest!) {
+  listExperiment(projectID: $projectID, request: $request) {
+    experiments { experimentID name }
+  }
 }`
 
 const loginQuery = `mutation login($username: String!, $password: String!) {
@@ -93,6 +100,121 @@ func (c *Client) SaveChaosExperiment(ctx context.Context, req SaveRequest) error
 		return fmt.Errorf("refresh Litmus token: %w", err)
 	}
 	return c.save(ctx, token, req)
+}
+
+// FindExperimentByName returns the id of the non-removed Litmus experiment
+// with that exact name. found is false when Litmus has none. More than one
+// exact match is an error. A removed experiment is not returned by
+// listExperiment, so a deleted name is not found.
+func (c *Client) FindExperimentByName(ctx context.Context, name string) (string, bool, error) {
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		return "", false, err
+	}
+
+	id, found, err := c.findByName(ctx, token, name)
+	if err == nil {
+		return id, found, nil
+	}
+
+	var failure *Failure
+	if !errors.As(err, &failure) || !failure.Auth || c.cfg.AuthMode != "password" {
+		return "", false, err
+	}
+
+	c.invalidateToken()
+	token, err = c.accessToken(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("refresh Litmus token: %w", err)
+	}
+	return c.findByName(ctx, token, name)
+}
+
+func (c *Client) findByName(ctx context.Context, token, name string) (string, bool, error) {
+	payload := graphQLRequest{
+		OperationName: "listExperiment",
+		Variables: map[string]any{
+			"projectID": c.cfg.ProjectID,
+			"request": map[string]any{
+				"filter": map[string]any{
+					// listExperiment treats experimentName as a regex and
+					// defaults to 15 rows. Anchor it and still exact-match below.
+					"experimentName": "^" + regexp.QuoteMeta(name) + "$",
+				},
+				"pagination": map[string]any{
+					"page":  0,
+					"limit": 100,
+				},
+			},
+		},
+		Query: listExperimentQuery,
+	}
+
+	status, body, err := c.post(ctx, c.cfg.Endpoint, token, payload, "")
+	if err != nil {
+		return "", false, err
+	}
+	if status < 200 || status >= 300 {
+		return "", false, &Failure{
+			Kind:       KindHTTP,
+			HTTPStatus: status,
+			Auth:       status == http.StatusUnauthorized || status == http.StatusForbidden,
+			Err:        fmt.Errorf("Litmus returned HTTP %d: %s", status, bodyExcerpt(body)),
+		}
+	}
+
+	var response struct {
+		Data struct {
+			ListExperiment *struct {
+				Experiments []struct {
+					ExperimentID string `json:"experimentID"`
+					Name         string `json:"name"`
+				} `json:"experiments"`
+			} `json:"listExperiment"`
+		} `json:"data"`
+		Errors []graphQLError `json:"errors"`
+	}
+	if len(bytes.TrimSpace(body)) == 0 || json.Unmarshal(body, &response) != nil {
+		return "", false, &Failure{
+			Kind:       KindInvalidResponse,
+			HTTPStatus: status,
+			Err:        fmt.Errorf("decode Litmus listExperiment response: %s", bodyExcerpt(body)),
+		}
+	}
+	if len(response.Errors) > 0 {
+		message := joinErrors(response.Errors)
+		return "", false, &Failure{
+			Kind:       KindGraphQL,
+			HTTPStatus: status,
+			Auth:       isAuthMessage(message),
+			Err:        fmt.Errorf("Litmus GraphQL error: %s", message),
+		}
+	}
+	if response.Data.ListExperiment == nil {
+		return "", false, &Failure{
+			Kind:       KindInvalidResponse,
+			HTTPStatus: status,
+			Err:        fmt.Errorf("Litmus listExperiment response has no listExperiment: %s", bodyExcerpt(body)),
+		}
+	}
+
+	var matches []string
+	for _, experiment := range response.Data.ListExperiment.Experiments {
+		if experiment.Name == name && experiment.ExperimentID != "" {
+			matches = append(matches, experiment.ExperimentID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return matches[0], true, nil
+	default:
+		return "", false, &Failure{
+			Kind: KindInternal,
+			Err:  fmt.Errorf("Litmus returned %d experiments named %q", len(matches), name),
+		}
+	}
 }
 
 func (c *Client) save(ctx context.Context, token string, req SaveRequest) error {
