@@ -16,7 +16,7 @@ import (
 
 const (
 	testExperimentID = "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab"
-	testResourceName = "busybox-pod-delete-0f1e2d3c"
+	testResourceName = "busybox-pod-delete"
 )
 
 func example(t *testing.T) *model.Experiment {
@@ -220,16 +220,19 @@ func TestRenderWithoutProbesOrDefinition(t *testing.T) {
 }
 
 func TestResourceName(t *testing.T) {
-	long := strings.Repeat("a", 63)
-	name := ResourceName(long, "01234567-89ab-cdef-0123-456789abcdef")
+	long := strings.Repeat("a", 80)
+	name := ResourceName(long)
 	if len(name) != 63 {
 		t.Errorf("len = %d, want 63 (%q)", len(name), name)
 	}
-	if !strings.HasSuffix(name, "-01234567") {
-		t.Errorf("suffix = %q", name)
+	if strings.Contains(name, "-") {
+		t.Errorf("name = %q, want no id suffix", name)
 	}
-	if got := ResourceName("Hello_World", "01234567-89ab-cdef-0123-456789abcdef"); got != "hello-world-01234567" {
+	if got := ResourceName("Hello_World"); got != "hello-world" {
 		t.Errorf("sanitize = %q", got)
+	}
+	if got := ResourceName("karate-abcd1234"); got != "karate-abcd1234" {
+		t.Errorf("valid name = %q", got)
 	}
 }
 

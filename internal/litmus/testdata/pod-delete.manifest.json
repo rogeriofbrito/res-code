@@ -7,7 +7,7 @@
       "workflow_id": "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab",
       "workflows.argoproj.io/controller-instanceid": "1399ae0a-3643-48f0-8474-1da569c8ad7d"
     },
-    "name": "busybox-pod-delete-0f1e2d3c",
+    "name": "busybox-pod-delete",
     "namespace": "litmus"
   },
   "spec": {
@@ -45,8 +45,8 @@
           [
             {
               "arguments": {},
-              "name": "busybox-pod-delete-0f1e2d3c",
-              "template": "busybox-pod-delete-0f1e2d3c"
+              "name": "busybox-pod-delete",
+              "template": "busybox-pod-delete"
             }
           ],
           [
@@ -107,7 +107,7 @@
       {
         "container": {
           "args": [
-            "-file=/tmp/chaosengine-busybox-pod-delete-0f1e2d3c.yaml",
+            "-file=/tmp/chaosengine-busybox-pod-delete.yaml",
             "-saveName=/tmp/engine-name"
           ],
           "image": "docker.io/litmuschaos/litmus-checker:2.11.0",
@@ -117,10 +117,10 @@
         "inputs": {
           "artifacts": [
             {
-              "name": "busybox-pod-delete-0f1e2d3c",
-              "path": "/tmp/chaosengine-busybox-pod-delete-0f1e2d3c.yaml",
+              "name": "busybox-pod-delete",
+              "path": "/tmp/chaosengine-busybox-pod-delete.yaml",
               "raw": {
-                "data": "apiVersion: litmuschaos.io/v1alpha1\nkind: ChaosEngine\nmetadata:\n  namespace: \"{{workflow.parameters.adminModeNamespace}}\"\n  labels:\n    workflow_run_id: \"{{ workflow.uid }}\"\n    workflow_name: \"busybox-pod-delete-0f1e2d3c\"\n    app.kubernetes.io/managed-by: res-code\n    res-code.io/experiment-id: \"0f1e2d3c-aaaa-bbbb-cccc-0123456789ab\"\n\n    \"env\": \"staging\"\n\n    \"team\": \"payments\"\n\n  annotations:\n    probeRef: \"[]\"\n  generateName: \"busybox-pod-delete-0f1e2d3c-\"\nspec:\n  appinfo:\n    appns: \"busybox\"\n    applabel: \"app=busybox\"\n    appkind: \"deployment\"\n  engineState: active\n  chaosServiceAccount: \"litmus-admin\"\n  experiments:\n    - name: \"pod-delete\"\n      spec:\n        components:\n          env:\n\n            - name: \"TOTAL_CHAOS_DURATION\"\n              value: \"60\"\n\n            - name: \"FORCE\"\n              value: \"false\"\n\n            - name: \"PODS_AFFECTED_PERC\"\n              value: \"100\"\n\n            - name: \"TARGET_CONTAINER\"\n              value: \"busybox\"\n\n\n        probe:\n\n          - cmdProbe/inputs:\n              command: echo fake2\n              comparator:\n                criteria: equal\n                type: string\n                value: fake2\n            mode: SOT\n            name: fake2\n            runProperties:\n              probeTimeout: 3s\n              interval: 3s\n            type: cmdProbe\n"
+                "data": "apiVersion: litmuschaos.io/v1alpha1\nkind: ChaosEngine\nmetadata:\n  namespace: \"{{workflow.parameters.adminModeNamespace}}\"\n  labels:\n    workflow_run_id: \"{{ workflow.uid }}\"\n    workflow_name: \"busybox-pod-delete\"\n    app.kubernetes.io/managed-by: res-code\n    res-code.io/experiment-id: \"0f1e2d3c-aaaa-bbbb-cccc-0123456789ab\"\n\n    \"env\": \"staging\"\n\n    \"team\": \"payments\"\n\n  annotations:\n    probeRef: \"[]\"\n  generateName: \"busybox-pod-delete-\"\nspec:\n  appinfo:\n    appns: \"busybox\"\n    applabel: \"app=busybox\"\n    appkind: \"deployment\"\n  engineState: active\n  chaosServiceAccount: \"litmus-admin\"\n  experiments:\n    - name: \"pod-delete\"\n      spec:\n        components:\n          env:\n\n            - name: \"TOTAL_CHAOS_DURATION\"\n              value: \"60\"\n\n            - name: \"FORCE\"\n              value: \"false\"\n\n            - name: \"PODS_AFFECTED_PERC\"\n              value: \"100\"\n\n            - name: \"TARGET_CONTAINER\"\n              value: \"busybox\"\n\n\n        probe:\n\n          - cmdProbe/inputs:\n              command: echo fake2\n              comparator:\n                criteria: equal\n                type: string\n                value: fake2\n            mode: SOT\n            name: fake2\n            runProperties:\n              probeTimeout: 3s\n              interval: 3s\n            type: cmdProbe\n"
               }
             }
           ]
@@ -130,7 +130,7 @@
             "weight": "10"
           }
         },
-        "name": "busybox-pod-delete-0f1e2d3c",
+        "name": "busybox-pod-delete",
         "outputs": {}
       }
     ]

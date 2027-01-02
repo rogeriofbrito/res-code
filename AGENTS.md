@@ -42,7 +42,8 @@ files when the request model or manifest changes.
   [asdf](https://asdf-vm.com/) using the versions pinned in `.tool-versions`. Run
   `asdf install` after cloning or whenever `.tool-versions` changes.
 - Go 1.26.1 (see `go.mod`, `.tool-versions`). Direct dependencies are limited to
-  `github.com/jackc/pgx/v5` and `gopkg.in/yaml.v3`; prefer the standard library.
+  `github.com/jackc/pgx/v5`, `github.com/google/uuid`, and `gopkg.in/yaml.v3`; prefer the
+  standard library.
 - Java 17 + Maven for Karate tests, Helm 4 for the chart, Liquibase 4.31 for migrations,
   `actionlint` for workflows (versions in `.tool-versions`).
 - Logging uses `log/slog` JSON to stdout. Follow the event names in spec §8. Never log
@@ -291,8 +292,10 @@ debugmcp.
   `RECONCILE_TIMEOUT` must exceed `LITMUS_TIMEOUT`.
 - **Manifest rendering:** fixed Go `text/template` files only, never user-supplied
   templates; escape user values; validate rendered YAML before sending. Resource name is
-  the sanitized experiment name truncated to 54 chars plus `-` and the first 8 hex chars of
-  the experiment UUID. `TOTAL_CHAOS_DURATION` is emitted exactly once.
+  the sanitized experiment name truncated to 63 characters, with no id suffix. The Litmus
+  save id is the existing experiment's id when that name is still present, and a new
+  random UUID when it is not. The manifest label `res-code.io/experiment-id` remains the
+  row UUID. `TOTAL_CHAOS_DURATION` is emitted exactly once.
 - **Migrations:** owned by Liquibase, not the Go binary. Add new SQL files and reference
   them from `migrations/changelog.yaml`. Bump the migration image tag whenever the
   changelog changes; the Helm Job only reruns for a new image tag.

@@ -327,9 +327,9 @@ document is the Litmus Argo `Workflow` shown in
 shape illustrated below. The target LitmusChaos release is pinned in the repository;
 upgrading it requires updating the template and its golden files.
 
-Resource name derivation: sanitize `name` to DNS-1123, truncate to 54 characters,
-append `-` plus the first 8 hex characters of the experiment UUID (total ≤ 63 chars).
-The name is deterministic, so a crash-and-retry targets the same Litmus resource name.
+Resource name derivation: sanitize `name` to DNS-1123 and truncate to 63
+characters. No id suffix is appended. A name that is already a DNS-1123 label is
+used unchanged, so a later reconcile can find the same Litmus experiment by name.
 
 `TOTAL_CHAOS_DURATION` is emitted exactly once, derived from `chaos.duration`; if the
 request also lists it in `chaos.parameters`, the values must match (validated at the
@@ -344,7 +344,7 @@ deployed Litmus version):
 apiVersion: litmuschaos.io/v1alpha1
 kind: ChaosEngine
 metadata:
-  name: busybox-pod-delete-0f1e2d3c
+  name: busybox-pod-delete
   namespace: busybox
   labels:
     app.kubernetes.io/managed-by: res-code
@@ -404,10 +404,15 @@ reproduce.
   and variables:
   - `projectID` — from `LITMUS_PROJECT_ID`.
   - `request` — object containing:
-    - `id` — the res-code experiment UUID; it is also used for the manifest's
-      `workflow_id` label.
-    - `name` — the derived resource name (§6.2); it must match the manifest's
-      `metadata.name`, which Litmus validates when saving.
+    - `id` — a Litmus experiment id, not the res-code row UUID. Before saving, the
+      conciliator lists experiments by name. If a non-removed experiment with that
+      name exists, `id` is that experiment's id and the call updates it. Otherwise
+      `id` is a new random UUID and the call creates it. Reusing a deleted
+      experiment's id fails on Litmus 3.30, which is why a missing name gets a new
+      id. The manifest's `workflow_id` label and the ChaosEngine label
+      `res-code.io/experiment-id` remain the res-code row UUID.
+    - `name` — the resource name (§6.2), with no id suffix; it must match the
+      manifest's `metadata.name`, which Litmus validates when saving.
     - `description`, `tags`.
     - `infraID` — from `LITMUS_INFRA_ID`.
     - `manifest` — the full Litmus Argo `Workflow` manifest serialized as a JSON
@@ -448,8 +453,10 @@ committed and the row stays `PENDING` (§5.3).
 
 Failed experiments are not retried automatically. Re-submitting the same name
 updates that row when it is `RECONCILED` or `FAILED` and not locked, then calls
-`saveChaosExperiment` with the same experiment id. On Litmus 3.30 that mutation
-updates the experiment when the id exists and creates it when it does not.
+`saveChaosExperiment`. If Litmus still has a non-removed experiment with that
+name, the call uses that experiment's id and updates it. If Litmus has no such
+experiment — it was never created, or it was deleted — the call uses a new
+random UUID and creates it. The res-code row UUID is not sent as the Litmus id.
 Re-submitting a `PENDING` name is rejected. Operators use the logged error to
 decide whether to re-submit a failed experiment. A single in-call token
 refresh/login retry is allowed and does not require persisted state.
@@ -459,10 +466,9 @@ refresh/login retry is allowed and does not require persisted state.
 - The transaction commits only after the Litmus call and the final `UPDATE`. A crash
   before `COMMIT` rolls the transaction back, so the row stays `PENDING` and is
   processed again by another instance.
-- A crash after Litmus accepted the experiment but before `COMMIT` can cause a
-  duplicate Litmus experiment. Because the resource name is deterministic, the
-  adapter **should** perform a name-scoped lookup before creating when the pinned API
-  supports it. This is tracked as Open item 3.
+- A crash after Litmus accepted the experiment but before `COMMIT` retries the
+  row. The name-scoped lookup finds the experiment created by the crashed attempt
+  and updates it instead of creating a duplicate.
 - At-least-once semantics are explicitly accepted; exactly-once is not promised.
 
 ### 6.6 Shutdown
@@ -569,8 +575,9 @@ Rules:
 - All database access uses parameterized queries.
 - YAML rendering uses fixed templates and escapes user-provided values; user input
   never becomes template source.
-- Rendered manifests are validated as YAML before transmission; the UUID-based
-  resource name prevents collisions.
+- Rendered manifests are validated as YAML before transmission. The Litmus name
+  is the sanitized experiment name; `name` is unique in res-code, and Litmus
+  rejects a duplicate non-removed name.
 - The conciliator only needs outbound access to PostgreSQL and Litmus.
 - `.env.local` contains a local Litmus bearer token; it must be gitignored and never
   committed.
@@ -624,8 +631,10 @@ Rules:
 2. **Project/infrastructure identifiers.** `LITMUS_PROJECT_ID` and `LITMUS_INFRA_ID`
    are assumed to come from configuration, not from each experiment request.
 3. **Duplicate prevention.** `saveChaosExperiment` on Litmus 3.30 updates an
-   experiment when its id exists and creates it otherwise. res-code reuses the
-   row UUID, so a re-queued experiment targets the same Litmus experiment.
+   experiment when its id exists and `is_removed` is false, and creates it
+   otherwise. Saving a previously deleted id fails, so res-code does not reuse
+   that id. It lists by name first: an existing experiment is updated with its
+   Litmus id, and a missing name is created with a new random UUID.
 4. **Service account.** `litmus-admin` (or the configured account) must already exist
    in each target namespace and have permission to run the requested experiment.
 5. **Experiment definitions.** The Litmus `ChaosExperiment` CR for each allowlisted

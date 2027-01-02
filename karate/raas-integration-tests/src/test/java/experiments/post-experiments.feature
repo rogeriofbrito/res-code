@@ -31,9 +31,12 @@ Feature: POST /experiments
     * expectedSpec.target.kind = 'Deployment'
     * match storedSpec == expectedSpec
 
-    * def litmusExperiment = Java.type('experiments.LitmusExperiment').findById(response.id)
-    * match litmusExperiment.experiment_id == response.id
-    * match litmusExperiment.name == experimentName + '-' + response.id.substring(0, 8)
+    * def litmus = Java.type('experiments.LitmusExperiment')
+    * def litmusExperiment = litmus.findByName(experimentName)
+    * match litmusExperiment.name == experimentName
+    * match litmusExperiment.experiment_id == '#regex ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    * match litmusExperiment.experiment_id != response.id
+    * assert litmus.existsById(response.id) == false
     * def chaosEngine = litmusExperiment.chaos_engine
     * match chaosEngine.kind == 'ChaosEngine'
     * match chaosEngine.metadata.labels['res-code.io/experiment-id'] == response.id
@@ -85,7 +88,11 @@ Feature: POST /experiments
     * expectedSpec.labels['res-code.io/reconcile-delay'] = '8s'
     * match storedSpec == expectedSpec
 
-    * def createdInLitmus = Java.type('experiments.LitmusExperiment').findById(first.id)
+    * def litmus = Java.type('experiments.LitmusExperiment')
+    * def createdInLitmus = litmus.findByName(experimentName)
+    * match createdInLitmus.name == experimentName
+    * match createdInLitmus.experiment_id != first.id
+    * assert litmus.existsById(first.id) == false
     * match createdInLitmus.chaos_engine.metadata.labels['res-code.io/reconcile-delay'] == '#notpresent'
 
     * def changed = read('classpath:experiments/payloads/pod-delete.json')
@@ -113,9 +120,11 @@ Feature: POST /experiments
     * changed.target.kind = 'Deployment'
     * match storedSpec == changed
 
-    * def litmusExperiment = Java.type('experiments.LitmusExperiment').findById(first.id)
-    * match litmusExperiment.experiment_id == first.id
-    * match litmusExperiment.name == experimentName + '-' + first.id.substring(0, 8)
+    # The Litmus experiment was not deleted, so this post updates that same
+    # experiment instead of saving a second id under the same name.
+    * def litmusExperiment = litmus.findByName(experimentName)
+    * match litmusExperiment.experiment_id == createdInLitmus.experiment_id
+    * match litmusExperiment.name == experimentName
     * def envList = litmusExperiment.chaos_engine.spec.experiments[0].spec.components.env
     * def env = {}
     * karate.forEach(envList, function(item) { env[item.name] = item.value })
@@ -158,3 +167,66 @@ Feature: POST /experiments
     * def row = db.awaitStatus(created.id, 'RECONCILED', 60)
     * def storedSpec = JSON.parse(row.spec)
     * match storedSpec.description != 'rejected-while-locked'
+
+  Scenario: deleted Litmus experiment is created again
+    * def UUID = Java.type('java.util.UUID')
+    * def db = Java.type('experiments.ExperimentDatabase')
+    * def litmus = Java.type('experiments.LitmusExperiment')
+    * def suffix = UUID.randomUUID().toString()
+    * def experimentName = 'karate-' + suffix.substring(0, 8)
+    * def payload = read('classpath:experiments/payloads/pod-delete.json')
+    * payload.name = experimentName
+
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request payload
+    When method post
+    Then status 202
+    * def first = response
+
+    * def row = db.awaitStatus(first.id, 'RECONCILED', 60)
+    * match row.id == first.id
+    * match row.name == experimentName
+
+    * def created = litmus.findByName(experimentName)
+    * match created.name == experimentName
+    * match created.experiment_id == '#regex ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    * match created.experiment_id != first.id
+    * assert litmus.existsById(first.id) == false
+
+    # Litmus soft-deletes by id. Saving that same id again fails, so the next
+    # post must create a new experiment with a new id and the same name.
+    * eval litmus.delete(created.experiment_id)
+    * assert litmus.existsByName(experimentName) == false
+    * assert litmus.existsById(created.experiment_id) == false
+
+    * def changed = read('classpath:experiments/payloads/pod-delete.json')
+    * changed.name = experimentName
+    * changed.chaos.duration = '30s'
+    * changed.chaos.parameters.TOTAL_CHAOS_DURATION = '30'
+
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request changed
+    When method post
+    Then status 202
+    * match response.id == first.id
+    * match response.created_at == first.created_at
+    * match response.status == 'PENDING'
+    * match db.countByName(experimentName) == 1
+
+    * def row = db.awaitStatus(first.id, 'RECONCILED', 60)
+    * match row.id == first.id
+    * match row.status == 'RECONCILED'
+
+    * def recreated = litmus.findByName(experimentName)
+    * match recreated.name == experimentName
+    * match recreated.experiment_id == '#regex ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    * match recreated.experiment_id != first.id
+    * match recreated.experiment_id != created.experiment_id
+    * assert litmus.existsById(first.id) == false
+    * match recreated.chaos_engine.metadata.labels['res-code.io/experiment-id'] == first.id
+    * def envList = recreated.chaos_engine.spec.experiments[0].spec.components.env
+    * def env = {}
+    * karate.forEach(envList, function(item) { env[item.name] = item.value })
+    * match env.TOTAL_CHAOS_DURATION == '30'

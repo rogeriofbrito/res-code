@@ -5,9 +5,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import net.minidev.json.JSONValue;
 import org.yaml.snakeyaml.LoaderOptions;
@@ -23,22 +26,122 @@ public final class LitmusExperiment {
                     " }" +
                     "}";
 
+    private static final String DELETE_EXPERIMENT_MUTATION =
+            "mutation deleteChaosExperiment($projectID: ID!, $experimentID: String!) {" +
+                    " deleteChaosExperiment(projectID: $projectID, experimentID: $experimentID)" +
+                    "}";
+
+    private static final long DELETE_POLL_MILLIS = 500;
+    private static final int DELETE_TIMEOUT_SECONDS = 15;
+    private static final int NAME_LIST_LIMIT = 100;
+
     private LitmusExperiment() {
     }
 
     public static Map<String, Object> findById(String experimentId) throws Exception {
+        Map<String, Object> experiment = listedById(experimentId);
+        if (experiment == null) {
+            throw new AssertionError("Litmus experiment " + experimentId + " not found");
+        }
+        return toResult(experiment);
+    }
+
+    public static boolean existsById(String experimentId) throws Exception {
+        return listedById(experimentId) != null;
+    }
+
+    public static Map<String, Object> findByName(String name) throws Exception {
+        List<Map<String, Object>> matches = listedByExactName(name);
+        if (matches.isEmpty()) {
+            throw new AssertionError("Litmus experiment named " + name + " not found");
+        }
+        if (matches.size() > 1) {
+            throw new AssertionError(
+                    "expected one Litmus experiment named " + name + ", found " + matches.size());
+        }
+        return toResult(matches.get(0));
+    }
+
+    public static boolean existsByName(String name) throws Exception {
+        return !listedByExactName(name).isEmpty();
+    }
+
+    public static void delete(String experimentId) throws Exception {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("projectID", requireEnv("LITMUS_PROJECT_ID"));
+        variables.put("experimentID", experimentId);
+
+        Map<String, Object> data = graphql("deleteChaosExperiment", DELETE_EXPERIMENT_MUTATION, variables);
+        if (!Boolean.TRUE.equals(data.get("deleteChaosExperiment"))) {
+            throw new AssertionError("Litmus deleteChaosExperiment did not return true for " + experimentId);
+        }
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DELETE_TIMEOUT_SECONDS);
+        while (existsById(experimentId)) {
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Litmus experiment " + experimentId + " still listed after delete");
+            }
+            Thread.sleep(DELETE_POLL_MILLIS);
+        }
+    }
+
+    private static Map<String, Object> listedById(String experimentId) throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("experimentIDs", List.of(experimentId));
+        for (Map<String, Object> experiment : experiments(list(request))) {
+            if (experimentId.equals(experiment.get("experimentID"))) {
+                return experiment;
+            }
+        }
+        return null;
+    }
+
+    private static List<Map<String, Object>> listedByExactName(String name) throws Exception {
+        // listExperiment treats experimentName as a regex and defaults to 15 rows.
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("filter", Map.of("experimentName", "^" + Pattern.quote(name) + "$"));
+        request.put("pagination", Map.of("page", 0, "limit", NAME_LIST_LIMIT));
+
+        List<Map<String, Object>> matches = new ArrayList<>();
+        for (Map<String, Object> experiment : experiments(list(request))) {
+            if (name.equals(experiment.get("name"))) {
+                matches.add(experiment);
+            }
+        }
+        return matches;
+    }
+
+    private static Map<String, Object> list(Map<String, Object> request) throws Exception {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("projectID", requireEnv("LITMUS_PROJECT_ID"));
+        variables.put("request", request);
+        return graphql("listExperiment", LIST_EXPERIMENT_QUERY, variables);
+    }
+
+    private static List<Map<String, Object>> experiments(Map<String, Object> data) {
+        Map<String, Object> listExperiment = asMap(data.get("listExperiment"), "Litmus listExperiment");
+        Object value = listExperiment.get("experiments");
+        if (value == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> experiments = new ArrayList<>();
+        for (Object item : asList(value, "Litmus experiments")) {
+            if (item instanceof Map) {
+                experiments.add(asMap(item, "Litmus experiment"));
+            }
+        }
+        return experiments;
+    }
+
+    private static Map<String, Object> graphql(
+            String operationName, String query, Map<String, Object> variables) throws Exception {
         String endpoint = requireEnv("LITMUS_ENDPOINT");
-        String projectId = requireEnv("LITMUS_PROJECT_ID");
         String token = requireEnv("LITMUS_ACCESS_TOKEN");
 
-        Map<String, Object> variables = new LinkedHashMap<>();
-        variables.put("projectID", projectId);
-        variables.put("request", Map.of("experimentIDs", List.of(experimentId)));
-
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("operationName", "listExperiment");
+        payload.put("operationName", operationName);
         payload.put("variables", variables);
-        payload.put("query", LIST_EXPERIMENT_QUERY);
+        payload.put("query", query);
 
         // Litmus rejects Java's cleartext HTTP/2 upgrade attempt with 400.
         HttpClient client = HttpClient.newBuilder()
@@ -66,22 +169,10 @@ public final class LitmusExperiment {
         if (errors instanceof List && !((List<?>) errors).isEmpty()) {
             throw new AssertionError("Litmus GraphQL error: " + errors);
         }
+        return asMap(root.get("data"), "Litmus response data");
+    }
 
-        Map<String, Object> data = asMap(root.get("data"), "Litmus response data");
-        Map<String, Object> listExperiment = asMap(data.get("listExperiment"), "Litmus listExperiment");
-        List<?> experiments = asList(listExperiment.get("experiments"), "Litmus experiments");
-
-        Map<String, Object> experiment = null;
-        for (Object item : experiments) {
-            if (item instanceof Map && experimentId.equals(((Map<?, ?>) item).get("experimentID"))) {
-                experiment = asMap(item, "Litmus experiment");
-                break;
-            }
-        }
-        if (experiment == null) {
-            throw new AssertionError("Litmus experiment " + experimentId + " not found");
-        }
-
+    private static Map<String, Object> toResult(Map<String, Object> experiment) throws Exception {
         Object manifestValue = experiment.get("experimentManifest");
         if (!(manifestValue instanceof String)) {
             throw new AssertionError("Litmus experiment manifest is not a string");

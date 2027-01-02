@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,26 +98,59 @@ func newTestConciliator(t *testing.T, st Store, litmusURL string, logOutput io.W
 	return New(st, renderer, client, logger, 10*time.Millisecond, 5*time.Second)
 }
 
+var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func litmusServer(t *testing.T, listBody string, onSave func([]byte)) *httptest.Server {
+	t.Helper()
+	if listBody == "" {
+		listBody = `{"data":{"listExperiment":{"experiments":[]}}}`
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read Litmus request: %v", err)
+			return
+		}
+		var payload struct {
+			OperationName string `json:"operationName"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Errorf("decode Litmus request: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch payload.OperationName {
+		case "listExperiment":
+			_, _ = io.WriteString(w, listBody)
+		case "saveChaosExperiment":
+			if onSave != nil {
+				onSave(body)
+			}
+			_, _ = io.WriteString(w, `{"data":{"saveChaosExperiment":true}}`)
+		default:
+			t.Errorf("unexpected operation %q", payload.OperationName)
+			http.Error(w, "unexpected operation", http.StatusInternalServerError)
+		}
+	}))
+}
+
 func TestProcessOneSuccess(t *testing.T) {
 	var sent struct {
 		Variables struct {
 			Request struct {
+				ID       string `json:"id"`
 				Name     string `json:"name"`
 				Manifest string `json:"manifest"`
 			} `json:"request"`
 		} `json:"variables"`
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read Litmus request: %v", err)
-		}
+	server := litmusServer(t, "", func(body []byte) {
 		if err := json.Unmarshal(body, &sent); err != nil {
 			t.Errorf("decode Litmus request: %v", err)
 		}
-		_, _ = io.WriteString(w, `{"data":{"saveChaosExperiment":true}}`)
-	}))
+	})
 	defer server.Close()
 
 	const experimentID = "11111111-1111-4111-8111-111111111111"
@@ -137,9 +171,12 @@ func TestProcessOneSuccess(t *testing.T) {
 		t.Errorf("committed = %v, rolledBack = %v", st.tx.committed, st.tx.rolledBack)
 	}
 
-	wantName := litmus.ResourceName("busybox-pod-delete", experimentID)
+	wantName := litmus.ResourceName("busybox-pod-delete")
 	if sent.Variables.Request.Name != wantName {
 		t.Errorf("request.name = %q, want %q", sent.Variables.Request.Name, wantName)
+	}
+	if sent.Variables.Request.ID == experimentID || !uuidV4.MatchString(sent.Variables.Request.ID) {
+		t.Errorf("request.id = %q, want a new UUID", sent.Variables.Request.ID)
 	}
 	var manifest struct {
 		Metadata struct {
@@ -154,7 +191,7 @@ func TestProcessOneSuccess(t *testing.T) {
 	}
 }
 
-func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
+func TestProcessOneStripsReconcileDelay(t *testing.T) {
 	var sent struct {
 		Variables struct {
 			Request struct {
@@ -165,11 +202,7 @@ func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
 	}
 	var manifest string
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read Litmus request: %v", err)
-		}
+	server := litmusServer(t, "", func(body []byte) {
 		if err := json.Unmarshal(body, &sent); err != nil {
 			t.Errorf("decode Litmus request: %v", err)
 		}
@@ -184,8 +217,7 @@ func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
 			t.Errorf("decode manifest request: %v", err)
 		}
 		manifest = payload.Variables.Request.Manifest
-		_, _ = io.WriteString(w, `{"data":{"saveChaosExperiment":true}}`)
-	}))
+	})
 	defer server.Close()
 
 	spec := exampleSpec(t)
@@ -220,8 +252,8 @@ func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
 	if elapsed < time.Second {
 		t.Errorf("reconcile delay was not applied; elapsed %s", elapsed)
 	}
-	if sent.Variables.Request.ID != experimentID {
-		t.Errorf("request.id = %q, want %q", sent.Variables.Request.ID, experimentID)
+	if sent.Variables.Request.ID == experimentID || !uuidV4.MatchString(sent.Variables.Request.ID) {
+		t.Errorf("request.id = %q, want a new UUID", sent.Variables.Request.ID)
 	}
 	for _, tag := range sent.Variables.Request.Tags {
 		if strings.Contains(tag, "reconcile-delay") {
@@ -230,6 +262,47 @@ func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
 	}
 	if strings.Contains(manifest, "reconcile-delay") {
 		t.Error("rendered manifest includes the reconcile delay label")
+	}
+}
+
+func TestProcessOneUpdatesExistingLitmusExperiment(t *testing.T) {
+	const existingLitmusID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	var sent struct {
+		Variables struct {
+			Request struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"request"`
+		} `json:"variables"`
+	}
+
+	listBody := `{"data":{"listExperiment":{"experiments":[` +
+		`{"experimentID":"` + existingLitmusID + `","name":"busybox-pod-delete"},` +
+		`{"experimentID":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"other"}` +
+		`]}}}`
+	server := litmusServer(t, listBody, func(body []byte) {
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Errorf("decode Litmus request: %v", err)
+		}
+	})
+	defer server.Close()
+
+	const experimentID = "33333333-3333-4333-8333-333333333333"
+	st := &fakeStore{row: &store.Claimed{ID: experimentID, Name: "busybox-pod-delete", Spec: exampleSpec(t)}}
+	conciliator := newTestConciliator(t, st, server.URL, io.Discard)
+
+	processed, err := conciliator.processOne()
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if !processed || st.tx.status != store.StatusReconciled || !st.tx.committed {
+		t.Fatalf("processed=%v status=%q committed=%v", processed, st.tx.status, st.tx.committed)
+	}
+	if sent.Variables.Request.ID != existingLitmusID {
+		t.Errorf("request.id = %q, want existing Litmus id %q", sent.Variables.Request.ID, existingLitmusID)
+	}
+	if sent.Variables.Request.Name != "busybox-pod-delete" {
+		t.Errorf("request.name = %q", sent.Variables.Request.Name)
 	}
 }
 
@@ -289,9 +362,7 @@ func TestProcessOneInvalidStoredSpec(t *testing.T) {
 }
 
 func TestProcessOneStatusUpdateFailureRollsBack(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"data":{}}`)
-	}))
+	server := litmusServer(t, "", nil)
 	defer server.Close()
 
 	st := &fakeStore{
