@@ -26,7 +26,7 @@ const maxBodyBytes = 1 << 20
 
 // Store is the persistence subset used by the HTTP handler.
 type Store interface {
-	Insert(ctx context.Context, id, name string, spec []byte) (store.Record, error)
+	Save(ctx context.Context, id, name string, spec []byte) (store.Record, error)
 }
 
 // Handler serves POST /experiments.
@@ -94,12 +94,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record, err := h.store.Insert(r.Context(), id, experiment.Name, spec)
+	record, err := h.store.Save(r.Context(), id, experiment.Name, spec)
 	switch {
 	case err == nil:
 		h.log.InfoContext(r.Context(), "request.received",
 			"request_id", requestID, "experiment_id", record.ID)
 		writeRecord(w, record)
+		return
+	case errors.Is(err, store.ErrPending):
+		h.reject(w, r, requestID, http.StatusConflict, "experiment is pending", "name")
+		return
+	case errors.Is(err, store.ErrLocked):
+		h.reject(w, r, requestID, http.StatusLocked, "experiment is locked", "name")
 		return
 	case isStorageUnavailable(err):
 		h.log.ErrorContext(r.Context(), "request.rejected",

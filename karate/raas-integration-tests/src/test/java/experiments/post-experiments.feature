@@ -47,13 +47,16 @@ Feature: POST /experiments
     * match env == { TOTAL_CHAOS_DURATION: '60', FORCE: 'false', PODS_AFFECTED_PERC: '100', TARGET_CONTAINER: 'busybox' }
     * match chaosEngine.spec.experiments[0].spec.probe == payload.chaos.probe
 
-  Scenario: identical requests create distinct experiments
+  Scenario: existing name updates the row and the Litmus experiment
     * def UUID = Java.type('java.util.UUID')
+    * def db = Java.type('experiments.ExperimentDatabase')
     * def suffix = UUID.randomUUID().toString()
     * def experimentName = 'karate-' + suffix.substring(0, 8)
     * def payload = read('classpath:experiments/payloads/pod-delete.json')
     * payload.name = experimentName
+    * payload.labels['res-code.io/reconcile-delay'] = '8s'
 
+    # The label keeps reconciliation from finishing before the next post.
     Given path 'experiments'
     And header Content-Type = 'application/json'
     And request payload
@@ -66,38 +69,92 @@ Feature: POST /experiments
     And header Content-Type = 'application/json'
     And request payload
     When method post
-    Then status 202
-    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
-    * match response.id != first.id
-    * match response.status == 'PENDING'
+    Then status 409
+    And match header Content-Type == 'application/json'
+    And match response == { error: 'experiment is pending', field: 'name' }
+    * match db.countByName(experimentName) == 1
 
-  Scenario: Idempotency-Key header is ignored
-    * def UUID = Java.type('java.util.UUID')
-    * def suffix = UUID.randomUUID().toString()
-    * def experimentName = 'karate-' + suffix.substring(0, 8)
-    * def idempotencyKey = 'karate-' + suffix
-    * def payload = read('classpath:experiments/payloads/pod-delete.json')
-    * payload.name = experimentName
+    * def row = db.awaitStatus(first.id, 'RECONCILED', 60)
+    * match row.id == first.id
+    * match row.name == experimentName
+    * match row.status == 'RECONCILED'
+    * def storedSpec = JSON.parse(row.spec)
+    * def expectedSpec = read('classpath:experiments/payloads/pod-delete.json')
+    * expectedSpec.name = experimentName
+    * expectedSpec.target.kind = 'Deployment'
+    * expectedSpec.labels['res-code.io/reconcile-delay'] = '8s'
+    * match storedSpec == expectedSpec
 
-    Given path 'experiments'
-    And header Content-Type = 'application/json'
-    And header Idempotency-Key = idempotencyKey
-    And request payload
-    When method post
-    Then status 202
-    * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
-    * def first = response
+    * def createdInLitmus = Java.type('experiments.LitmusExperiment').findById(first.id)
+    * match createdInLitmus.chaos_engine.metadata.labels['res-code.io/reconcile-delay'] == '#notpresent'
 
     * def changed = read('classpath:experiments/payloads/pod-delete.json')
     * changed.name = experimentName
-    * changed.description = 'Different payload sent with the same ignored header'
+    * changed.description = 'Updated payload for the same experiment name'
+    * changed.chaos.duration = '30s'
+    * changed.chaos.parameters.TOTAL_CHAOS_DURATION = '30'
 
     Given path 'experiments'
     And header Content-Type = 'application/json'
-    And header Idempotency-Key = idempotencyKey
     And request changed
     When method post
     Then status 202
     * assert (responseHeaders['Idempotent-Replayed'] || responseHeaders['idempotent-replayed']) == null
-    * match response.id != first.id
+    * match response.id == first.id
+    * match response.created_at == first.created_at
     * match response.status == 'PENDING'
+    * match db.countByName(experimentName) == 1
+
+    * def row = db.awaitStatus(first.id, 'RECONCILED', 60)
+    * match row.id == first.id
+    * match row.name == experimentName
+    * match row.status == 'RECONCILED'
+    * def storedSpec = JSON.parse(row.spec)
+    * changed.target.kind = 'Deployment'
+    * match storedSpec == changed
+
+    * def litmusExperiment = Java.type('experiments.LitmusExperiment').findById(first.id)
+    * match litmusExperiment.experiment_id == first.id
+    * match litmusExperiment.name == experimentName + '-' + first.id.substring(0, 8)
+    * def envList = litmusExperiment.chaos_engine.spec.experiments[0].spec.components.env
+    * def env = {}
+    * karate.forEach(envList, function(item) { env[item.name] = item.value })
+    * match env.TOTAL_CHAOS_DURATION == '30'
+
+  Scenario: locked row returns 423
+    * def UUID = Java.type('java.util.UUID')
+    * def db = Java.type('experiments.ExperimentDatabase')
+    * def suffix = UUID.randomUUID().toString()
+    * def experimentName = 'karate-' + suffix.substring(0, 8)
+    * def payload = read('classpath:experiments/payloads/pod-delete.json')
+    * payload.name = experimentName
+    * payload.labels['res-code.io/reconcile-delay'] = '8s'
+
+    # The conciliator reads this label from the stored spec and sleeps that
+    # long while it holds the row lock, before calling Litmus.
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request payload
+    When method post
+    Then status 202
+    * def created = response
+
+    # POLL_INTERVAL is 2s. Four seconds is long enough for the conciliator to
+    # claim the row and still inside the 8s delay, so the row is locked.
+    * eval Java.type('java.lang.Thread').sleep(4000)
+
+    * def rejected = read('classpath:experiments/payloads/pod-delete.json')
+    * rejected.name = experimentName
+    * rejected.description = 'rejected-while-locked'
+
+    Given path 'experiments'
+    And header Content-Type = 'application/json'
+    And request rejected
+    When method post
+    Then status 423
+    And match header Content-Type == 'application/json'
+    And match response == { error: 'experiment is locked', field: 'name' }
+
+    * def row = db.awaitStatus(created.id, 'RECONCILED', 60)
+    * def storedSpec = JSON.parse(row.spec)
+    * match storedSpec.description != 'rejected-while-locked'

@@ -63,6 +63,21 @@ public final class ExperimentDatabase {
         }
     }
 
+    public static int countByName(String name) throws Exception {
+        ConnectionConfig config = ConnectionConfig.parse(resolveDatabaseUrl());
+        try (Connection connection = config.connect();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT count(*) FROM experiments WHERE name = ?")) {
+            statement.setString(1, name);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    throw new AssertionError("count by name returned no row for " + name);
+                }
+                return resultSet.getInt(1);
+            }
+        }
+    }
+
     private static String resolveDatabaseUrl() {
         String value = System.getenv("DATABASE_URL");
         if (value == null || value.isBlank()) {

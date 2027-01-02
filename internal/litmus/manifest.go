@@ -181,6 +181,9 @@ func (r *Renderer) renderData(exp *model.Experiment, experimentID string) (*rend
 
 	labels := make([]label, 0, len(exp.Labels))
 	for key, value := range exp.Labels {
+		if key == model.ReconcileDelayLabel {
+			continue
+		}
 		labels = append(labels, label{Key: key, Value: value})
 	}
 	sort.Slice(labels, func(i, j int) bool { return labels[i].Key < labels[j].Key })

@@ -21,16 +21,24 @@ import (
 )
 
 type fakeStore struct {
-	insertErr error
+	saveErr error
+	record  *store.Record
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{}
 }
 
-func (f *fakeStore) Insert(_ context.Context, id, name string, spec []byte) (store.Record, error) {
-	if f.insertErr != nil {
-		return store.Record{}, f.insertErr
+func (f *fakeStore) Save(_ context.Context, id, name string, spec []byte) (store.Record, error) {
+	if f.saveErr != nil {
+		return store.Record{}, f.saveErr
+	}
+	if f.record != nil {
+		rec := *f.record
+		rec.Name = name
+		rec.Status = store.StatusPending
+		rec.Spec = append([]byte(nil), spec...)
+		return rec, nil
 	}
 	return store.Record{
 		ID:        id,
@@ -202,12 +210,62 @@ func TestStorageErrors(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := newFakeStore()
-			store.insertErr = test.err
+			store.saveErr = test.err
 			rec := do(t, testHandler(store), http.MethodPost, "/experiments", exampleBody(t), nil)
 			if rec.Code != test.status {
 				t.Errorf("status = %d, want %d", rec.Code, test.status)
 			}
 		})
+	}
+}
+
+func TestSavePending(t *testing.T) {
+	st := newFakeStore()
+	st.saveErr = store.ErrPending
+	rec := do(t, testHandler(st), http.MethodPost, "/experiments", exampleBody(t), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["error"] != "experiment is pending" || body["field"] != "name" {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestSaveLocked(t *testing.T) {
+	st := newFakeStore()
+	st.saveErr = store.ErrLocked
+	rec := do(t, testHandler(st), http.MethodPost, "/experiments", exampleBody(t), nil)
+	if rec.Code != http.StatusLocked {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["error"] != "experiment is locked" || body["field"] != "name" {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestSaveUpdatesTerminalRow(t *testing.T) {
+	createdAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	st := newFakeStore()
+	st.record = &store.Record{
+		ID:        "11111111-1111-4111-8111-111111111111",
+		Status:    store.StatusReconciled,
+		CreatedAt: createdAt,
+	}
+	rec := do(t, testHandler(st), http.MethodPost, "/experiments", exampleBody(t), nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["id"] != st.record.ID {
+		t.Errorf("id = %v, want existing id", body["id"])
+	}
+	if body["status"] != store.StatusPending {
+		t.Errorf("status = %v", body["status"])
+	}
+	if body["created_at"] != createdAt.Format(time.RFC3339Nano) {
+		t.Errorf("created_at = %v", body["created_at"])
 	}
 }
 

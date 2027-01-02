@@ -146,9 +146,15 @@ The canonical example is kept in `spec/examples/pod-delete/res-code-definition.j
 | `chaos.duration` | string | yes | Go duration, `1s`–`24h`; rendered as `TOTAL_CHAOS_DURATION` in seconds |
 | `chaos.parameters` | object<string,string> | no | Max 50 entries; keys `^[A-Z][A-Z0-9_]{0,63}$`; values ≤ 1024 chars. If `TOTAL_CHAOS_DURATION` is present it must equal the seconds value of `chaos.duration`; it is emitted only once |
 | `chaos.probe` | array\<Probe\> | no | Max 10 probes; names unique; see §4.2.1 |
-| `labels` | object<string,string> | no | Max 20 entries; Kubernetes label syntax; keys prefixed `res-code.io/` are reserved |
+| `labels` | object<string,string> | no | Max 20 entries; Kubernetes label syntax; keys prefixed `res-code.io/` are reserved, except `res-code.io/reconcile-delay` |
 
 Decoding is strict: unknown fields are rejected (`400`).
+
+`res-code.io/reconcile-delay` is the only allowed reserved label. Its value is a
+Go duration from `1s` to `10s`. The conciliator sleeps for that long while it
+holds the claim lock, before calling Litmus. The label is stored in `spec` and
+is not rendered into the manifest or sent as a Litmus tag. The delay plus
+`LITMUS_TIMEOUT` must stay under `RECONCILE_TIMEOUT`.
 
 #### 4.2.1 Probe model
 
@@ -171,8 +177,10 @@ are validated structurally and rendered verbatim.
 
 | Status | Condition | Body |
 |---|---|---|
-| `202 Accepted` | Row inserted | `{"id":"<uuid>","status":"PENDING","created_at":"<rfc3339>"}` |
+| `202 Accepted` | Row inserted, or an existing `RECONCILED` or `FAILED` row updated and set back to `PENDING` | `{"id":"<uuid>","status":"PENDING","created_at":"<rfc3339>"}` |
 | `400 Bad Request` | Malformed JSON, unknown field, or validation failure | `{"error":"<message>","field":"<path, when applicable>"}` |
+| `409 Conflict` | An existing row with this `name` is `PENDING` and not locked | `{"error":"experiment is pending","field":"name"}` |
+| `423 Locked` | The existing row is locked | `{"error":"experiment is locked","field":"name"}` |
 | `413 Content Too Large` | Body > 1 MiB | `{"error":"request body exceeds 1 MiB"}` |
 | `415 Unsupported Media Type` | `Content-Type` is not `application/json` | `{"error":"content type must be application/json"}` |
 | `503 Service Unavailable` | PostgreSQL unavailable | `{"error":"storage unavailable"}` |
@@ -202,12 +210,19 @@ CREATE TABLE experiments (
 CREATE INDEX experiments_claimable_idx
     ON experiments (created_at)
     WHERE status = 'PENDING';
+
+CREATE UNIQUE INDEX experiments_name_unique ON experiments (name);
 ```
 
 Notes:
 
+- `name` is unique. `migrations/0003_unique_experiment_name.sql` keeps the row
+  with the greatest `created_at` for each existing name, breaking ties by the
+  greatest `id`, and deletes the others. Litmus experiments for the deleted ids
+  are left in place.
 - `spec` stores the validated request model verbatim (canonical JSON).
-- `updated_at` records the last state change (set when the row is reconciled).
+- `updated_at` records the last state change (set when the row is reconciled or
+  re-queued).
 - Row ownership during reconciliation comes from the open transaction's `FOR UPDATE`
   lock, not from a lease column.
 - Failure details and the rendered manifest are not persisted; they are logged (§8).
@@ -216,13 +231,18 @@ Notes:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: POST /experiments
+    [*] --> PENDING: POST /experiments, new name
     PENDING --> RECONCILED: Litmus accepted, committed
     PENDING --> FAILED: Litmus error, committed
     PENDING --> PENDING: crash or rollback (row remains claimable)
+    RECONCILED --> PENDING: POST same name, row not locked
+    FAILED --> PENDING: POST same name, row not locked
 ```
 
-`RECONCILED` and `FAILED` are terminal.
+`RECONCILED` and `FAILED` are terminal for the conciliator. It does not retry
+them. A later `POST` of the same name returns that row to `PENDING` unless the
+row is locked. A `POST` while the row is `PENDING` and not locked is rejected.
+A locked row is rejected without waiting.
 
 ### 5.3 Claim and reconcile transaction
 
@@ -426,10 +446,13 @@ still a committed terminal state; the error itself is only in the logs. If the
 transaction context expires (`RECONCILE_TIMEOUT`) or the process dies, no `UPDATE` is
 committed and the row stays `PENDING` (§5.3).
 
-Failed experiments are not retried automatically. Re-submitting the request creates a
-new experiment row; operators use the logged error to decide whether to do so. A
-single in-call token refresh/login retry is allowed and does not require persisted
-state.
+Failed experiments are not retried automatically. Re-submitting the same name
+updates that row when it is `RECONCILED` or `FAILED` and not locked, then calls
+`saveChaosExperiment` with the same experiment id. On Litmus 3.30 that mutation
+updates the experiment when the id exists and creates it when it does not.
+Re-submitting a `PENDING` name is rejected. Operators use the logged error to
+decide whether to re-submit a failed experiment. A single in-call token
+refresh/login retry is allowed and does not require persisted state.
 
 ### 6.5 Crash consistency
 
@@ -600,18 +623,18 @@ Rules:
    by fixtures in `internal/litmus/testdata/`.
 2. **Project/infrastructure identifiers.** `LITMUS_PROJECT_ID` and `LITMUS_INFRA_ID`
    are assumed to come from configuration, not from each experiment request.
-3. **Duplicate prevention.** If the pinned GraphQL API offers a name-scoped lookup,
-   the adapter performs it before creation; otherwise the documented at-least-once
-   behavior applies.
+3. **Duplicate prevention.** `saveChaosExperiment` on Litmus 3.30 updates an
+   experiment when its id exists and creates it otherwise. res-code reuses the
+   row UUID, so a re-queued experiment targets the same Litmus experiment.
 4. **Service account.** `litmus-admin` (or the configured account) must already exist
    in each target namespace and have permission to run the requested experiment.
 5. **Experiment definitions.** The Litmus `ChaosExperiment` CR for each allowlisted
    experiment is assumed to be installed in the target namespace; res-code creates the
    `ChaosEngine`, not the experiment definition itself.
 6. **Retry semantics.** Automatic retries are not part of this design: failures are
-   terminal and require re-submission. Adding scheduled retries later requires
-   reintroducing durable attempt bookkeeping (an attempts column, a next-attempt
-   timestamp, or a separate table).
+   terminal until an operator re-submits the same name. Adding scheduled retries
+   later requires reintroducing durable attempt bookkeeping (an attempts column,
+   a next-attempt timestamp, or a separate table).
 7. **Crash-loop protection.** Without an attempt counter, a row that repeatedly
    crashes the conciliator is retried indefinitely (poison message). Operators must
    intervene; adding a cap depends on the same bookkeeping as item 6.

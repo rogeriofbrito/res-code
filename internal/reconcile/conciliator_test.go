@@ -154,6 +154,85 @@ func TestProcessOneSuccess(t *testing.T) {
 	}
 }
 
+func TestProcessOneReusesIDAndStripsReconcileDelay(t *testing.T) {
+	var sent struct {
+		Variables struct {
+			Request struct {
+				ID   string   `json:"id"`
+				Tags []string `json:"tags"`
+			} `json:"request"`
+		} `json:"variables"`
+	}
+	var manifest string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read Litmus request: %v", err)
+		}
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Errorf("decode Litmus request: %v", err)
+		}
+		var payload struct {
+			Variables struct {
+				Request struct {
+					Manifest string `json:"manifest"`
+				} `json:"request"`
+			} `json:"variables"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Errorf("decode manifest request: %v", err)
+		}
+		manifest = payload.Variables.Request.Manifest
+		_, _ = io.WriteString(w, `{"data":{"saveChaosExperiment":true}}`)
+	}))
+	defer server.Close()
+
+	spec := exampleSpec(t)
+	var document map[string]any
+	if err := json.Unmarshal(spec, &document); err != nil {
+		t.Fatalf("decode spec: %v", err)
+	}
+	labels, _ := document["labels"].(map[string]any)
+	if labels == nil {
+		labels = map[string]any{}
+		document["labels"] = labels
+	}
+	labels["res-code.io/reconcile-delay"] = "1s"
+	spec, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encode spec: %v", err)
+	}
+
+	const experimentID = "22222222-2222-4222-8222-222222222222"
+	st := &fakeStore{row: &store.Claimed{ID: experimentID, Name: "busybox-pod-delete", Spec: spec}}
+	conciliator := newTestConciliator(t, st, server.URL, io.Discard)
+
+	started := time.Now()
+	processed, err := conciliator.processOne()
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	if !processed {
+		t.Fatal("expected the row to be processed")
+	}
+	if elapsed < time.Second {
+		t.Errorf("reconcile delay was not applied; elapsed %s", elapsed)
+	}
+	if sent.Variables.Request.ID != experimentID {
+		t.Errorf("request.id = %q, want %q", sent.Variables.Request.ID, experimentID)
+	}
+	for _, tag := range sent.Variables.Request.Tags {
+		if strings.Contains(tag, "reconcile-delay") {
+			t.Errorf("Litmus tag %q includes the reconcile delay", tag)
+		}
+	}
+	if strings.Contains(manifest, "reconcile-delay") {
+		t.Error("rendered manifest includes the reconcile delay label")
+	}
+}
+
 func TestProcessOneLitmusFailureIsCommittedAsFailed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)

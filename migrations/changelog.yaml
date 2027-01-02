@@ -23,3 +23,10 @@ databaseChangeLog:
         - sqlFile:
             path: 0002_drop_idempotency_key.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 0003-unique-experiment-name
+      author: res-code
+      changes:
+        - sqlFile:
+            path: 0003_unique_experiment_name.sql
+            relativeToChangelogFile: true

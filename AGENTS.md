@@ -281,9 +281,10 @@ debugmcp.
   a separate `UPDATE` after the Litmus call, and the lock held across the call. On crash
   or rollback the row stays `PENDING`. Do not introduce lease columns, combined
   CTE/UPDATE statements, or intermediate claim updates.
-- **State machine:** `PENDING` → `RECONCILED` or `FAILED`; both terminal. Failed
-  experiments are not retried automatically (at-least-once, not exactly-once).
-  Each accepted `POST /experiments` inserts a new row; retries can create duplicates.
+- **State machine:** `PENDING` → `RECONCILED` or `FAILED`. Both are terminal for
+  the conciliator. Failed experiments are not retried automatically. `name` is
+  unique. A post of a `PENDING` name returns `409`. A post of a terminal name
+  re-queues that row. A locked row returns `423`.
 - **HTTP contract:** strict JSON decoding rejects unknown fields; 1 MiB body limit; status
   codes and error bodies per spec §4.3.
 - **Configuration:** environment variables only, validated at startup (spec §7).

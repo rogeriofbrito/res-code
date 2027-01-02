@@ -139,6 +139,19 @@ func (c *Conciliator) handle(ctx context.Context, row *store.Claimed) error {
 		return fmt.Errorf("decode stored experiment: %w", err)
 	}
 
+	delay, hasDelay, err := model.ReconcileDelay(experiment.Labels)
+	if err != nil {
+		return fmt.Errorf("reconcile delay: %w", err)
+	}
+	if hasDelay {
+		if delay >= c.reconcileTimeout {
+			return fmt.Errorf("reconcile delay %s does not fit in RECONCILE_TIMEOUT %s", delay, c.reconcileTimeout)
+		}
+		if !sleep(ctx, delay) {
+			return ctx.Err()
+		}
+	}
+
 	manifest, err := c.renderer.Render(&experiment, row.ID)
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
@@ -176,6 +189,9 @@ func (c *Conciliator) setInflight(cancel context.CancelFunc) {
 func tags(labels map[string]string) []string {
 	result := make([]string, 0, len(labels))
 	for key, value := range labels {
+		if key == model.ReconcileDelayLabel {
+			continue
+		}
 		result = append(result, key+"="+value)
 	}
 	sort.Strings(result)

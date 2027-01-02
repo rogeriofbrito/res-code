@@ -10,6 +10,11 @@ to JSON and submits it to the API.
 Only YAML files added by the push since the previous `main` commit are
 submitted. Modifications to existing files are ignored.
 
+`name` is the identity of one experiment. A later submission of an existing
+name updates that experiment instead of creating another one. `pod-delete.yaml`,
+`pod-delete-2.yaml`, and `pod-delete-3.yaml` all use `busybox-pod-delete`, so
+they are the same experiment if submitted again.
+
 ## Example
 
 ```yaml

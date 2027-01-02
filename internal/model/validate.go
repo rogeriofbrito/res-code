@@ -20,6 +20,12 @@ const (
 
 	maxDuration = 24 * time.Hour
 	maxProbeDur = time.Hour
+
+	// ReconcileDelayLabel is the only res-code.io/ label the API accepts.
+	// The conciliator sleeps for its value while holding the claim lock.
+	ReconcileDelayLabel = "res-code.io/reconcile-delay"
+	minReconcileDelay   = time.Second
+	maxReconcileDelay   = 10 * time.Second
 )
 
 var (
@@ -227,6 +233,12 @@ func (e *Experiment) validateLabels() error {
 		if !validLabelKey(key) {
 			return fieldError("labels", "invalid label key %q", key)
 		}
+		if key == ReconcileDelayLabel {
+			if err := validateReconcileDelay(value); err != nil {
+				return fieldError("labels."+key, "%s", err.Error())
+			}
+			continue
+		}
 		if strings.HasPrefix(key, "res-code.io/") {
 			return fieldError("labels."+key, "the res-code.io/ prefix is reserved")
 		}
@@ -261,6 +273,34 @@ func validateDNS1123Label(field, value string) error {
 		return fieldError(field, "must be a valid DNS-1123 label")
 	}
 	return nil
+}
+
+func validateReconcileDelay(value string) error {
+	if !validLabelValue(value) {
+		return fmt.Errorf("must be a Go duration between 1s and 10s")
+	}
+	delay, err := time.ParseDuration(value)
+	if err != nil || delay < minReconcileDelay || delay > maxReconcileDelay {
+		return fmt.Errorf("must be a Go duration between 1s and 10s")
+	}
+	return nil
+}
+
+// ReconcileDelay returns the pause requested by ReconcileDelayLabel.
+// The second result is false when the label is absent.
+func ReconcileDelay(labels map[string]string) (time.Duration, bool, error) {
+	value, ok := labels[ReconcileDelayLabel]
+	if !ok {
+		return 0, false, nil
+	}
+	if err := validateReconcileDelay(value); err != nil {
+		return 0, false, err
+	}
+	delay, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, false, err
+	}
+	return delay, true, nil
 }
 
 func validLabelKey(key string) bool {

@@ -19,15 +19,15 @@ Deploys the res-code API, the conciliator, and a single-replica PostgreSQL.
   `res-code-migrations` (Liquibase)
 
 ```bash
-docker build -t res-code:0.1.1 .
-docker build -f Dockerfile.migrations -t res-code-migrations:0.1.1 .
+docker build -t res-code:0.1.2 .
+docker build -f Dockerfile.migrations -t res-code-migrations:0.1.2 .
 
 # Example for a kind cluster:
-kind load docker-image res-code:0.1.1 res-code-migrations:0.1.1 --name <cluster-name>
+kind load docker-image res-code:0.1.2 res-code-migrations:0.1.2 --name <cluster-name>
 
 # Example for other Kubernetes clusters with containerd nodes:
-make load-image IMAGE=res-code:0.1.1 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
-make load-image IMAGE=res-code-migrations:0.1.1 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
+make load-image IMAGE=res-code:0.1.2 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
+make load-image IMAGE=res-code-migrations:0.1.2 NODES="192.0.1.1 192.0.1.2" SSH_USER=user
 ```
 
 Set `image.repository`/`image.tag` and `migrations.image.repository`/`migrations.image.tag`
@@ -69,7 +69,7 @@ kubectl -n res-code create secret generic res-code-litmus \
 
 helm install res-code charts/res-code \
   --namespace res-code \
-  --set image.tag=0.1.1 \
+  --set image.tag=0.1.2 \
   --set litmus.endpoint='http://chaos-litmus-frontend-service.litmus.svc.cluster.local:9091/api/query' \
   --set litmus.projectID='<project-id>' \
   --set litmus.infraID='<infra-id>' \
@@ -93,7 +93,7 @@ The conciliator submits workflows to the Litmus admin namespace compiled into th
 helm install res-code charts/res-code \
   --namespace res-code \
   --create-namespace \
-  --set image.tag=0.1.1 \
+  --set image.tag=0.1.2 \
   --set litmus.endpoint='<graphql-url>' \
   --set litmus.projectID='<project-id>' \
   --set litmus.infraID='<infra-id>' \
